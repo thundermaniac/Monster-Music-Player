@@ -13,15 +13,24 @@
         <app.simple.felicity.decorations.typeface.TypeFaceTextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:drawablePadding="@dimen/padding_10"
+            android:drawableStart="@drawable/ic_equalizer_16dp"
+            android:gravity="center_vertical"
             android:text="@string/audio_pipeline"
-            android:textSize="@dimen/text_size_16"
+            android:textSize="@dimen/text_size_18"
             app:appFontStyle="bold"
+            app:drawableTintStyle="accent"
             app:textColorStyle="heading" />
+
+        <app.simple.felicity.decorations.theme.ThemeDivider
+            android:layout_width="match_parent"
+            android:layout_height="1px"
+            android:layout_marginTop="@dimen/padding_8" />
 
         <androidx.core.widget.NestedScrollView
             android:id="@+id/scroll_view"
             android:layout_width="match_parent"
-            android:layout_height="350dp"
+            android:layout_height="wrap_content"
             android:layout_marginTop="@dimen/padding_10"
             android:fadingEdge="vertical"
             android:requiresFadingEdge="vertical"
@@ -432,6 +441,24 @@
 
                         <app.simple.felicity.decorations.typeface.TypeFaceTextView
                             android:id="@+id/value_device_sample_rate"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:paddingVertical="@dimen/padding_1"
+                            android:textSize="@dimen/text_size_12"
+                            app:appFontStyle="bold"
+                            app:textColorStyle="secondary" />
+
+                        <app.simple.felicity.decorations.typeface.TypeFaceTextView
+                            android:id="@+id/value_output_connection"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:paddingVertical="@dimen/padding_1"
+                            android:textSize="@dimen/text_size_12"
+                            app:appFontStyle="bold"
+                            app:textColorStyle="secondary" />
+
+                        <app.simple.felicity.decorations.typeface.TypeFaceTextView
+                            android:id="@+id/value_signal_levels"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:paddingVertical="@dimen/padding_1"

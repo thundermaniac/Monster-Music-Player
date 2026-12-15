@@ -6,8 +6,8 @@ JNIEXPORT jlong JNICALL
 Java_app_simple_felicity_engine_audio_NativeResampler_nativeCreate(
         JNIEnv *env, jobject thiz,
         jint srcRate, jint dstRate,
-        jint channels, jint quality) {
-    auto *resampler = new NativeResampler(srcRate, dstRate, channels, quality);
+        jint channels, jint quality, jfloat cutoff) {
+    auto *resampler = new NativeResampler(srcRate, dstRate, channels, quality, cutoff);
     return reinterpret_cast<jlong>(resampler);
 }
 

@@ -91,6 +91,21 @@ class PlayerFaded : BasePlayerFragment() {
     override val seekbarContainer: FlexStackLayout
         get() = binding.seekbarContainer
 
+    override val backdropBack: ImageView
+        get() = binding.backdropBack
+
+    override val backdropFront: ImageView
+        get() = binding.backdropFront
+
+    override val backdropScrim: View
+        get() = binding.backdropScrim
+
+    override val backButton: View
+        get() = binding.backButton
+
+    override val artworkModeBadge: TextView
+        get() = binding.artworkModeBadge
+
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
         binding = FragmentPlayerFadedWaveformBinding.inflate(inflater, container, false)
         return binding.root

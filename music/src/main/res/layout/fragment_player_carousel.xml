@@ -4,35 +4,124 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:clipChildren="false"
-    android:clipToPadding="false"
-    android:orientation="vertical">
+    android:clipToPadding="false">
+
+    <ImageView
+        android:id="@+id/backdrop_back"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:focusable="false"
+        android:importantForAccessibility="no"
+        android:scaleType="centerCrop" />
+
+    <ImageView
+        android:id="@+id/backdrop_front"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:focusable="false"
+        android:importantForAccessibility="no"
+        android:scaleType="centerCrop" />
+
+    <View
+        android:id="@+id/backdrop_scrim"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:importantForAccessibility="no" />
 
     <app.simple.felicity.decorations.views.FelicityVisualizer
         android:id="@+id/visualizer"
         android:layout_width="match_parent"
-        android:layout_height="250dp"
+        android:layout_height="240dp"
         android:layout_gravity="bottom"
-        android:alpha="0.25"
+        android:alpha="0.30"
         app:vizMaxRenderHeight="0.45" />
 
     <app.simple.felicity.decorations.padding.NonThemePaddingAwareLinearLayout
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
+        android:layout_height="match_parent"
         android:clipChildren="false"
+        android:clipToPadding="false"
         android:orientation="vertical"
         app:navigationPaddingRequired="true"
         app:statusPaddingRequired="true">
 
+        <!-- Poweramp-inspired Top Bar: Dismiss, View Mode Pill, Audio Format Pill -->
+        <androidx.constraintlayout.widget.ConstraintLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginHorizontal="@dimen/padding_12"
+            android:layout_marginTop="@dimen/padding_5">
+
+            <app.simple.felicity.decorations.ripple.DynamicRippleImageButton
+                android:id="@+id/back_button"
+                android:layout_width="@dimen/min_touch_target_size"
+                android:layout_height="@dimen/min_touch_target_size"
+                android:contentDescription="@string/close"
+                android:rotation="-90"
+                android:src="@drawable/ic_arrow_back"
+                app:buttonTintType="regular"
+                app:layout_constraintBottom_toBottomOf="parent"
+                app:layout_constraintStart_toStartOf="parent"
+                app:layout_constraintTop_toTopOf="parent" />
+
+            <app.simple.felicity.decorations.highlight.HighlightTextView
+                android:id="@+id/artwork_mode_badge"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="@dimen/padding_5"
+                android:gravity="center"
+                android:paddingHorizontal="@dimen/padding_10"
+                android:paddingVertical="@dimen/padding_5"
+                android:text="@string/view_artwork"
+                android:textSize="@dimen/text_size_12"
+                app:appFontStyle="bold"
+                app:highlightMode="flat"
+                app:layout_constraintBottom_toBottomOf="parent"
+                app:layout_constraintStart_toEndOf="@id/back_button"
+                app:layout_constraintTop_toTopOf="parent"
+                app:textColorStyle="secondary" />
+
+            <app.simple.felicity.decorations.highlight.HighlightTextView
+                android:id="@+id/pcm_info"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="@dimen/padding_8"
+                android:ellipsize="marquee"
+                android:gravity="center"
+                android:marqueeRepeatLimit="marquee_forever"
+                android:maxLines="1"
+                android:maxWidth="210dp"
+                android:minWidth="56dp"
+                android:paddingHorizontal="@dimen/padding_12"
+                android:paddingVertical="@dimen/padding_5"
+                android:singleLine="true"
+                android:textSize="@dimen/text_size_12"
+                app:appFontStyle="bold"
+                app:highlightMode="outline"
+                app:layout_constrainedWidth="true"
+                app:layout_constraintBottom_toBottomOf="parent"
+                app:layout_constraintEnd_toEndOf="parent"
+                app:layout_constraintHorizontal_bias="1"
+                app:layout_constraintStart_toEndOf="@id/artwork_mode_badge"
+                app:layout_constraintTop_toTopOf="parent"
+                app:textColorStyle="primary" />
+
+        </androidx.constraintlayout.widget.ConstraintLayout>
+
+        <!-- Immersive Album Artwork Hero -->
         <FrameLayout
             android:layout_width="match_parent"
             android:layout_height="0dp"
-            android:layout_weight="1">
+            android:layout_marginVertical="@dimen/padding_8"
+            android:layout_weight="1"
+            android:clipChildren="false"
+            android:clipToPadding="false">
 
             <app.simple.felicity.decorations.pager.FelicityPager
                 android:id="@+id/pager"
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
-                app:carouselPageSpacing="4dp"
+                app:carouselPageSpacing="6dp"
                 app:carouselShowSidePages="true"
                 app:carouselSideScaleDp="0dp"
                 app:fadeEnabled="false"
@@ -40,14 +129,15 @@
 
             <app.simple.felicity.decorations.lrc.view.LrcLineView
                 android:id="@+id/lrc"
-                android:layout_margin="@dimen/padding_10"
                 android:layout_width="match_parent"
-                android:padding="@dimen/padding_5"
+                android:layout_height="wrap_content"
                 android:layout_gravity="bottom"
-                android:layout_height="wrap_content" />
+                android:layout_margin="@dimen/padding_15"
+                android:padding="@dimen/padding_8" />
 
         </FrameLayout>
 
+        <!-- Track Metadata & Queue/Shuffle Pills -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -55,12 +145,62 @@
             android:clipChildren="false"
             android:orientation="vertical">
 
+            <app.simple.felicity.decorations.typeface.TypeFaceTextView
+                android:id="@+id/title"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_gravity="center_vertical"
+                android:layout_marginHorizontal="@dimen/padding_20"
+                android:layout_marginBottom="@dimen/padding_1"
+                android:ellipsize="marquee"
+                android:gravity="center_horizontal"
+                android:marqueeRepeatLimit="marquee_forever"
+                android:scrollHorizontally="true"
+                android:singleLine="true"
+                android:text="@string/not_available"
+                android:textSize="@dimen/text_size_22"
+                android:transitionName="album_name"
+                app:appFontStyle="black"
+                app:textColorStyle="primary" />
+
+            <app.simple.felicity.decorations.ripple.DynamicRippleTextView
+                android:id="@+id/artist"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_gravity="center_vertical"
+                android:layout_marginHorizontal="@dimen/padding_20"
+                android:layout_marginTop="@dimen/padding_1"
+                android:ellipsize="marquee"
+                android:gravity="center_horizontal"
+                android:marqueeRepeatLimit="marquee_forever"
+                android:scrollHorizontally="true"
+                android:singleLine="true"
+                android:textSize="@dimen/text_size_14"
+                app:appFontStyle="bold"
+                app:textColorStyle="accent" />
+
+            <app.simple.felicity.decorations.ripple.DynamicRippleTextView
+                android:id="@+id/album"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_gravity="center_vertical"
+                android:layout_marginHorizontal="@dimen/padding_20"
+                android:layout_marginTop="@dimen/padding_1"
+                android:ellipsize="marquee"
+                android:gravity="center_horizontal"
+                android:marqueeRepeatLimit="marquee_forever"
+                android:scrollHorizontally="true"
+                android:singleLine="true"
+                android:textSize="@dimen/text_size_12"
+                app:appFontStyle="regular"
+                app:textColorStyle="secondary" />
+
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_gravity="bottom|end"
-                android:layout_marginHorizontal="@dimen/padding_15"
-                android:layout_marginBottom="@dimen/padding_15"
+                android:layout_marginHorizontal="@dimen/padding_20"
+                android:layout_marginTop="@dimen/padding_8"
+                android:gravity="center"
                 android:orientation="horizontal">
 
                 <app.simple.felicity.decorations.highlight.HighlightTextView
@@ -68,9 +208,9 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_gravity="center_vertical"
-                    android:paddingVertical="@dimen/padding_5"
-                    android:paddingHorizontal="@dimen/padding_10"
                     android:drawablePadding="@dimen/padding_5"
+                    android:paddingHorizontal="@dimen/padding_12"
+                    android:paddingVertical="@dimen/padding_5"
                     app:appFontStyle="bold"
                     app:drawableStartCompat="@drawable/ic_queue_16dp"
                     app:drawableTintStyle="accent"
@@ -82,114 +222,32 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_gravity="center_vertical"
-                    android:layout_marginStart="@dimen/padding_5"
+                    android:layout_marginStart="@dimen/padding_8"
+                    android:drawablePadding="@dimen/padding_5"
+                    android:paddingHorizontal="@dimen/padding_12"
                     android:paddingVertical="@dimen/padding_5"
-                    android:paddingHorizontal="@dimen/padding_10"
                     android:text="@string/shuffle"
                     app:appFontStyle="bold"
+                    app:drawableStartCompat="@drawable/ic_shuffle_16dp"
+                    app:drawableTintStyle="accent"
                     app:highlightMode="auto"
-                    app:textColorStyle="primary" />
-
-                <Space
-                    android:layout_width="0dp"
-                    android:layout_weight="1"
-                    android:minWidth="@dimen/padding_5"
-                    android:layout_height="match_parent" />
-
-                <app.simple.felicity.decorations.highlight.HighlightTextView
-                    android:id="@+id/pcm_info"
-                    android:layout_width="wrap_content"
-                    android:textSize="@dimen/text_size_12"
-                    android:minWidth="100dp"
-                    android:maxLines="1"
-                    android:singleLine="true"
-                    android:gravity="center"
-                    android:ellipsize="marquee"
-                    android:marqueeRepeatLimit="marquee_forever"
-                    android:layout_gravity="center_vertical"
-                    android:paddingHorizontal="@dimen/padding_10"
-                    android:paddingVertical="@dimen/padding_1"
-                    android:layout_marginVertical="@dimen/padding_10"
-                    android:layout_height="wrap_content"
-                    app:appFontStyle="bold"
-                    app:highlightMode="outline"
                     app:textColorStyle="primary" />
 
             </LinearLayout>
 
-            <app.simple.felicity.decorations.typeface.TypeFaceTextView
-                android:id="@+id/title"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_gravity="center_vertical"
-                android:layout_marginHorizontal="@dimen/padding_15"
-                android:layout_marginBottom="1dp"
-                android:ellipsize="marquee"
-                android:gravity="center_horizontal"
-                android:marqueeRepeatLimit="marquee_forever"
-                android:scrollHorizontally="true"
-                android:singleLine="true"
-                android:text="@string/not_available"
-                android:textSize="@dimen/text_size_18"
-                android:transitionName="album_name"
-                app:appFontStyle="black"
-                app:layout_constraintBottom_toTopOf="@+id/mime_artist"
-                app:layout_constraintEnd_toEndOf="parent"
-                app:layout_constraintStart_toStartOf="parent"
-                app:layout_constraintTop_toBottomOf="@+id/album_art_mime"
-                app:textColorStyle="primary" />
-
-            <app.simple.felicity.decorations.ripple.DynamicRippleTextView
-                android:id="@+id/artist"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_gravity="center_vertical"
-                android:layout_marginHorizontal="@dimen/padding_15"
-                android:ellipsize="marquee"
-                android:layout_marginTop="@dimen/gap"
-                android:gravity="center_horizontal"
-                android:marqueeRepeatLimit="marquee_forever"
-                android:scrollHorizontally="true"
-                android:singleLine="true"
-                android:textSize="@dimen/text_size_14"
-                app:appFontStyle="regular"
-                app:layout_constraintBottom_toTopOf="@+id/mime_album"
-                app:layout_constraintEnd_toEndOf="parent"
-                app:layout_constraintStart_toStartOf="parent"
-                app:layout_constraintTop_toBottomOf="@+id/mime_title"
-                app:textColorStyle="secondary" />
-
-            <app.simple.felicity.decorations.ripple.DynamicRippleTextView
-                android:id="@+id/album"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="@dimen/gap"
-                android:layout_gravity="center_vertical"
-                android:layout_marginHorizontal="@dimen/padding_15"
-                android:ellipsize="marquee"
-                android:gravity="center_horizontal"
-                android:marqueeRepeatLimit="marquee_forever"
-                android:scrollHorizontally="true"
-                android:singleLine="true"
-                android:textSize="@dimen/text_size_14"
-                app:appFontStyle="regular"
-                app:layout_constraintBottom_toTopOf="@+id/mime_info"
-                app:layout_constraintEnd_toEndOf="parent"
-                app:layout_constraintStart_toStartOf="parent"
-                app:layout_constraintTop_toBottomOf="@+id/mime_artist"
-                app:textColorStyle="secondary" />
-
+            <!-- Waveform Seekbar + Transport Controls -->
             <app.simple.felicity.decorations.views.FlexStackLayout
                 android:id="@+id/seekbar_container"
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content">
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/padding_5">
 
                 <app.simple.felicity.decorations.seekbars.WaveformSeekbar
                     android:id="@+id/seekbar"
                     android:layout_width="match_parent"
-                    android:layout_height="150dp"
+                    android:layout_height="108dp"
                     android:layout_gravity="bottom"
-                    app:wsbBarWidth="7dp"
+                    app:wsbBarWidth="6dp"
                     app:wsbLabelEdgeMargin="@dimen/padding_20"
                     app:wsbLabelGravity="center"
                     app:wsbLabelHighlightMode="both"
@@ -199,19 +257,19 @@
                     android:id="@+id/linearLayout2"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginHorizontal="@dimen/padding_10"
-                    android:orientation="horizontal"
+                    android:layout_marginHorizontal="@dimen/padding_12"
                     android:clipChildren="false"
                     android:clipToPadding="false"
-                    android:gravity="center_vertical">
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
 
                     <app.simple.felicity.decorations.ripple.DynamicRippleImageButton
                         android:id="@+id/repeat"
                         android:layout_width="@dimen/button_size"
                         android:layout_height="@dimen/button_size"
+                        android:layout_gravity="center_vertical"
                         android:layout_marginEnd="@dimen/padding_1"
                         android:src="@drawable/ic_repeat"
-                        android:layout_gravity="center_vertical"
                         app:buttonTintType="regular" />
 
                     <app.simple.felicity.decorations.views.FelicityMediaControls
@@ -219,8 +277,8 @@
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:clipToOutline="false"
                         android:clipChildren="false"
+                        android:clipToOutline="false"
                         android:clipToPadding="false" />
 
                     <app.simple.felicity.decorations.ripple.DynamicRippleImageButton
@@ -228,7 +286,7 @@
                         android:layout_width="@dimen/button_size"
                         android:layout_height="@dimen/button_size"
                         android:layout_gravity="center_vertical"
-                        android:layout_marginEnd="@dimen/padding_1"
+                        android:layout_marginStart="@dimen/padding_1"
                         android:src="@drawable/ic_lyrics"
                         app:buttonTintType="regular" />
 
@@ -238,65 +296,66 @@
 
         </LinearLayout>
 
+        <!-- Bottom Quick-Action Utility Strip -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginHorizontal="@dimen/padding_25"
-            android:layout_marginBottom="@dimen/padding_25"
-            android:layout_marginTop="@dimen/padding_10"
+            android:layout_marginHorizontal="@dimen/padding_20"
+            android:layout_marginTop="@dimen/padding_8"
+            android:layout_marginBottom="@dimen/padding_12"
             android:orientation="horizontal">
 
             <app.simple.felicity.decorations.views.FavoriteButton
                 android:id="@+id/favorite"
                 android:layout_width="0dp"
-                android:layout_weight="1"
-                android:layout_height="@dimen/button_size"
+                android:layout_height="@dimen/min_touch_target_size"
                 android:layout_marginEnd="@dimen/padding_1"
+                android:layout_weight="1"
                 android:src="@drawable/ic_favorite_border"
                 app:buttonTintType="regular" />
 
             <app.simple.felicity.decorations.ripple.DynamicRippleImageButton
                 android:id="@+id/visualizer_button"
                 android:layout_width="0dp"
-                android:layout_weight="1"
-                android:layout_height="@dimen/button_size"
-                android:layout_marginEnd="@dimen/padding_1"
-                android:src="@drawable/ic_graphic_eq"
+                android:layout_height="@dimen/min_touch_target_size"
                 android:layout_gravity="center_vertical"
+                android:layout_marginEnd="@dimen/padding_1"
+                android:layout_weight="1"
+                android:src="@drawable/ic_graphic_eq"
                 app:buttonTintType="regular" />
 
             <app.simple.felicity.decorations.ripple.DynamicRippleImageButton
                 android:id="@+id/equalizer"
                 android:layout_width="0dp"
-                android:layout_weight="1"
-                android:layout_height="@dimen/button_size"
+                android:layout_height="@dimen/min_touch_target_size"
                 android:layout_marginEnd="@dimen/padding_1"
+                android:layout_weight="1"
                 android:src="@drawable/ic_tune"
                 app:buttonTintType="regular" />
 
             <app.simple.felicity.decorations.ripple.DynamicRippleImageButton
                 android:id="@+id/search"
                 android:layout_width="0dp"
-                android:layout_weight="1"
-                android:layout_height="@dimen/button_size"
+                android:layout_height="@dimen/min_touch_target_size"
                 android:layout_marginEnd="@dimen/padding_1"
+                android:layout_weight="1"
                 android:src="@drawable/ic_search"
                 app:buttonTintType="regular" />
 
             <app.simple.felicity.decorations.ripple.DynamicRippleImageButton
                 android:id="@+id/sleepTimer"
                 android:layout_width="0dp"
-                android:layout_weight="1"
-                android:layout_height="@dimen/button_size"
+                android:layout_height="@dimen/min_touch_target_size"
                 android:layout_marginEnd="@dimen/padding_1"
+                android:layout_weight="1"
                 android:src="@drawable/ic_timer"
                 app:buttonTintType="regular" />
 
             <app.simple.felicity.decorations.ripple.DynamicRippleImageButton
                 android:id="@+id/menu"
                 android:layout_width="0dp"
+                android:layout_height="@dimen/min_touch_target_size"
                 android:layout_weight="1"
-                android:layout_height="@dimen/button_size"
                 android:src="@drawable/ic_more_vert"
                 app:buttonTintType="regular" />
 

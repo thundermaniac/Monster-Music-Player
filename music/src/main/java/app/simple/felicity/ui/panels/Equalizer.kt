@@ -14,15 +14,19 @@ import app.simple.felicity.databinding.FragmentEqualizerBinding
 import app.simple.felicity.decorations.equalizer.FelicityEqualizer
 import app.simple.felicity.decorations.equalizer.SpeakersWaveView
 import app.simple.felicity.decorations.knobs.FelicityKnobListener
+import app.simple.felicity.decorations.popups.PopupMenuItem
+import app.simple.felicity.decorations.popups.SharedScrollViewPopup
 import app.simple.felicity.decorations.toggles.FelicityButtonGroup.Companion.Button
 import app.simple.felicity.decorations.utils.TextViewUtils.setTextWithFade
+import app.simple.felicity.dialogs.app.AudioPipelineDialog.Companion.showAudioPipeline
 import app.simple.felicity.dialogs.player.EqualizerBandInputDialog.Companion.showGraphicEqInputDialog
 import app.simple.felicity.dialogs.player.EqualizerBandInputDialog.Companion.showPeqInputDialog
 import app.simple.felicity.dialogs.player.SaveEqualizerPreset.Companion.showSaveEqualizerPreset
 import app.simple.felicity.engine.managers.EqualizerManager
 import app.simple.felicity.extensions.fragments.MediaFragment
+import app.simple.felicity.preferences.AudioPreferences
 import app.simple.felicity.preferences.EqualizerPreferences
-import app.simple.felicity.repository.models.EqualizerPreset
+import app.simple.felicity.shared.models.GraphicEqLayout
 import app.simple.felicity.shared.models.ParsedBand
 import app.simple.felicity.ui.subpanels.EqualizerPresets
 import app.simple.felicity.viewmodels.panels.EqualizerViewModel
@@ -67,6 +71,27 @@ class Equalizer : MediaFragment() {
 
         setupViewFlipper(savedInstanceState)
 
+        binding.audioInfoBtn.setOnClickListener {
+            childFragmentManager.showAudioPipeline()
+        }
+
+        binding.audioInfoBtn.setOnLongClickListener {
+            childFragmentManager.showAudioPipeline()
+            true
+        }
+
+        binding.eqTitle.setOnLongClickListener {
+            childFragmentManager.showAudioPipeline()
+            true
+        }
+
+        updateAudioEffectChips()
+
+        binding.equalizerScreen.limiterToggle.setOnClickListener {
+            AudioPreferences.setOutputLimiter(!AudioPreferences.isOutputLimiterEnabled())
+            updateAudioEffectChips()
+        }
+
         // The mode is read from preferences and applied once the initial state arrives,
         // so we defer the slider mode assignment to applyInitialState().
 
@@ -78,11 +103,11 @@ class Equalizer : MediaFragment() {
             if (EqualizerPreferences.isParametricEqMode()) {
                 // Save the current parametric EQ bands as a PEQ preset.
                 childFragmentManager.showSaveEqualizerPreset { name, category ->
+                    // Presets hold what is audible, so disabled bands are left out.
                     val bands = binding.equalizerScreen.equalizerSliders
                         .getPeqBands()
-                        .map { band ->
-                            ParsedBand(band.gain, band.q, band.frequencyHz, band.color, band.type)
-                        }
+                        .filter { it.enabled }
+                        .toParsedBands()
                     viewModel.savePeqPreset(
                             name = name,
                             bands = bands,
@@ -93,11 +118,15 @@ class Equalizer : MediaFragment() {
                     )
                 }
             } else {
-                // Save the current 10-band graphic EQ gains as a normal preset.
+                // Save the current graphic EQ gains as a normal preset. Presets are always
+                // 10-band, so other layouts are interpolated onto the 10 ISO frequencies.
                 childFragmentManager.showSaveEqualizerPreset { name, category ->
                     viewModel.savePreset(
                             name = name,
-                            gains = EqualizerManager.getAllGains(),
+                            gains = GraphicEqLayout.resample(
+                                    EqualizerManager.getAllGains(),
+                                    EqualizerManager.getGraphicBandCount(),
+                                    GraphicEqLayout.BANDS_10),
                             preampDb = EqualizerManager.getPreamp(),
                             category = category,
                             onDuplicate = { /* show warning */ },
@@ -126,6 +155,10 @@ class Equalizer : MediaFragment() {
         binding.equalizerScreen.switchMode.setOnClickListener {
             val isParametric = EqualizerPreferences.isParametricEqMode()
             switchEqMode(parametric = !isParametric)
+        }
+
+        binding.equalizerScreen.bandCount.setOnClickListener {
+            showBandCountPopup(it)
         }
 
         // Open the presets panel so the user can browse, apply, or save EQ snapshots.
@@ -222,13 +255,9 @@ class Equalizer : MediaFragment() {
      * so they survive app restarts and mode switches.
      */
     private fun savePeqBandsToPreferences() {
-        val bands = binding.equalizerScreen.equalizerSliders.getPeqBands()
-            .map {
-                ParsedBand(it.gain, it.q, it.frequencyHz, it.color, it.type)
-            }
-
-        val raw = EqualizerPreset.peqBandsToRaw(bands)
-        EqualizerPreferences.setPeqBandsRaw(raw)
+        val bands = binding.equalizerScreen.equalizerSliders.getPeqBands().toParsedBands()
+        // EqualizerManager's format also keeps each band's enabled flag.
+        EqualizerPreferences.setPeqBandsRaw(EqualizerManager.serializePeqBands(bands))
     }
 
     /**
@@ -236,23 +265,52 @@ class Equalizer : MediaFragment() {
      * [FelicityEqualizer.Companion.PeqBand] objects ready to be fed into the slider.
      */
     private fun parsePeqBandsRaw(raw: String): List<FelicityEqualizer.Companion.PeqBand> {
-        return raw.split("|").mapNotNull { segment ->
-            val parts = segment.split(":")
-            if (parts.size < 3) null
-            else {
-                val gain = parts[0].toFloatOrNull() ?: return@mapNotNull null
-                val q = parts[1].toFloatOrNull() ?: return@mapNotNull null
-                val freq = parts[2].toFloatOrNull() ?: return@mapNotNull null
-                val color = parts.getOrNull(3)?.toIntOrNull() ?: 0
-                val type = parts.getOrNull(4)?.toIntOrNull() ?: 0
-                FelicityEqualizer.Companion.PeqBand(
-                        gain = gain,
-                        q = q,
-                        frequencyHz = freq,
-                        color = color,
-                        type = type
-                )
-            }
+        return EqualizerManager.parsePeqBands(raw).toPeqBands()
+    }
+
+    /** Converts slider bands to engine bands, keeping type and enabled flag. */
+    private fun List<FelicityEqualizer.Companion.PeqBand>.toParsedBands(): List<ParsedBand> {
+        return map { ParsedBand(it.gain, it.q, it.frequencyHz, it.color, it.type, it.enabled) }
+    }
+
+    /** Converts engine bands to slider bands, keeping type and enabled flag. */
+    private fun List<ParsedBand>.toPeqBands(): List<FelicityEqualizer.Companion.PeqBand> {
+        return map { band ->
+            FelicityEqualizer.Companion.PeqBand(
+                    gain = band.gain,
+                    q = band.q,
+                    frequencyHz = band.frequencyHz,
+                    color = band.color,
+                    type = band.type,
+                    enabled = band.enabled
+            )
+        }
+    }
+
+    /**
+     * Shows the graphic EQ band-count picker (5, 10, 15 or 31 bands) anchored to [anchor].
+     * Each layout keeps its own gains; see [EqualizerManager.setGraphicBandCount].
+     */
+    private fun showBandCountPopup(anchor: View) {
+        val counts = GraphicEqLayout.SUPPORTED_BAND_COUNTS
+        SharedScrollViewPopup(
+                container = requireContainerView(),
+                anchorView = anchor,
+                menuItems = counts.map { count ->
+                    PopupMenuItem(title = getString(R.string.eq_bands_count, count))
+                },
+                onMenuItemClick = { index ->
+                    // String titles report their position in the list.
+                    counts.getOrNull(index)?.let { EqualizerManager.setGraphicBandCount(it) }
+                }
+        ).show()
+    }
+
+    /** Lays the sliders out for [count] bands when they show a different layout. */
+    private fun applySliderLayout(count: Int) {
+        val sliders = binding.equalizerScreen.equalizerSliders
+        if (sliders.bandCount != count) {
+            sliders.setBandFrequencies(GraphicEqLayout.frequenciesFor(count))
         }
     }
 
@@ -305,7 +363,7 @@ class Equalizer : MediaFragment() {
         // When any PEQ band property changes (gain, Q, or frequency), push the full
         // band list to the DSP immediately so the sound updates in real-time.
         binding.equalizerScreen.equalizerSliders.setOnPeqBandChangedListener { bands ->
-            val parsedBands = bands.map { ParsedBand(it.gain, it.q, it.frequencyHz, it.color, it.type) }
+            val parsedBands = bands.toParsedBands()
             EqualizerManager.setPeqBands(parsedBands)
             binding.equalizerScreen.equalizerWave.setPeqBands(parsedBands)
         }
@@ -321,14 +379,18 @@ class Equalizer : MediaFragment() {
         }
 
         binding.equalizerScreen.equalizerSliders.setOnPeqBandEditClickListener { _, band ->
-            childFragmentManager.showPeqInputDialog(band.gain, band.frequencyHz, band.q) { newGain, newFreq, newQ ->
+            childFragmentManager.showPeqInputDialog(
+                    band.gain, band.frequencyHz, band.q, band.type, band.enabled
+            ) { newGain, newFreq, newQ, newType, newEnabled ->
                 band.gain = newGain
                 band.frequencyHz = newFreq
                 band.q = newQ
+                band.type = newType
+                band.enabled = newEnabled
 
                 // Re-apply to UI
                 val bands = binding.equalizerScreen.equalizerSliders.getPeqBands()
-                val parsedBands = bands.map { ParsedBand(it.gain, it.q, it.frequencyHz, it.color, it.type) }
+                val parsedBands = bands.toParsedBands()
                 EqualizerManager.setPeqBands(parsedBands)
                 binding.equalizerScreen.equalizerWave.setPeqBands(parsedBands)
                 binding.equalizerScreen.equalizerSliders.invalidate()
@@ -339,11 +401,22 @@ class Equalizer : MediaFragment() {
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 EqualizerManager.bandGainsFlow.collect { gains ->
+                    // The gains always match the active layout, so follow its band count.
+                    applySliderLayout(gains.size)
                     binding.equalizerScreen.equalizerSliders.setAllGains(gains, animate = !isFirstGainsRun)
                     isFirstGainsRun = false
                     if (EqualizerManager.eqModeFlow.value == EqualizerPreferences.EQ_MODE_GRAPHIC) {
                         binding.equalizerScreen.equalizerWave.setGains(gains)
                     }
+                }
+            }
+        }
+
+        // Keep the band-count button label in sync with the active graphic layout.
+        viewLifecycleOwner.lifecycleScope.launch {
+            viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                EqualizerManager.graphicBandCountFlow.collect { count ->
+                    binding.equalizerScreen.bandCount.text = getString(R.string.eq_bands_count, count)
                 }
             }
         }
@@ -376,6 +449,10 @@ class Equalizer : MediaFragment() {
                         R.string.switch_to_peq
                     })
 
+                    // The band count only applies to the graphic sliders.
+                    binding.equalizerScreen.bandCount.visibility =
+                        if (mode == EqualizerPreferences.EQ_MODE_PARAMETRIC) View.GONE else View.VISIBLE
+
                     if (isFirstModeRun) {
                         binding.equalizerScreen.switchMode.text = targetText
                         isFirstModeRun = false
@@ -404,15 +481,7 @@ class Equalizer : MediaFragment() {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 EqualizerManager.peqBandsFlow.collect { bands ->
                     if (bands.isNotEmpty()) {
-                        val peqBands = bands.map { band ->
-                            FelicityEqualizer.Companion.PeqBand(
-                                    gain = band.gain,
-                                    q = band.q,
-                                    frequencyHz = band.frequencyHz,
-                                    color = band.color,
-                                    type = band.type
-                            )
-                        }
+                        val peqBands = bands.toPeqBands()
                         binding.equalizerScreen.equalizerSliders.setPeqBands(peqBands)
                         if (EqualizerManager.eqModeFlow.value == EqualizerPreferences.EQ_MODE_PARAMETRIC) {
                             binding.equalizerScreen.equalizerWave.setPeqBands(bands)
@@ -429,22 +498,22 @@ class Equalizer : MediaFragment() {
      * before the user sees it.
      */
     private fun setupEqualizerSliders(state: EqualizerViewModel.EqualizerInitialState) {
-        binding.equalizerScreen.equalizerSliders.setAllGains(state.bandGains, animate = false)
+        // state.bandGains is always the 10-band layout; the manager's flow holds the gains
+        // of the active layout, which may have a different band count.
+        val graphicGains = EqualizerManager.getAllGains()
+        applySliderLayout(graphicGains.size)
+        binding.equalizerScreen.equalizerSliders.setAllGains(graphicGains, animate = false)
         binding.equalizerScreen.equalizerSliders.setPreampGain(state.preampDb, animate = false)
 
         if (state.isParametricMode && state.peqBandsRaw != null) {
-            val peqBands = parsePeqBandsRaw(state.peqBandsRaw)
-            if (peqBands.isNotEmpty()) {
-                val parsedBands = peqBands.map {
-                    ParsedBand(it.gain, it.q, it.frequencyHz, it.color, it.type)
-                }
-
+            val parsedBands = EqualizerManager.parsePeqBands(state.peqBandsRaw)
+            if (parsedBands.isNotEmpty()) {
                 binding.equalizerScreen.equalizerWave.setPeqBands(parsedBands)
             } else {
-                binding.equalizerScreen.equalizerWave.setGains(state.bandGains)
+                binding.equalizerScreen.equalizerWave.setGains(graphicGains)
             }
         } else {
-            binding.equalizerScreen.equalizerWave.setGains(state.bandGains)
+            binding.equalizerScreen.equalizerWave.setGains(graphicGains)
         }
     }
 
@@ -649,6 +718,65 @@ class Equalizer : MediaFragment() {
             }
         })
 
+        // Balance knob (-1.0 Left .. 0.0 Center .. +1.0 Right).
+        binding.speakerScreen.balanceKnob.centerSnapEnabled = true
+        binding.speakerScreen.balanceKnob.setTickTexts("L", "R")
+        binding.speakerScreen.balanceKnob.divisionCount = 100
+        binding.speakerScreen.balanceKnob.setKnobPosition(balanceToKnobValue(state.balance), animate = false)
+        binding.speakerScreen.balanceKnob.setListener(object : FelicityKnobListener {
+            override fun onIncrement(value: Float) {}
+
+            override fun onRotate(value: Float) {
+                val pan = knobValueToBalance(value)
+                EqualizerPreferences.setBalance(pan)
+                Log.d(TAG, "Balance updated: pan=$pan")
+            }
+
+            override fun onLabel(value: Float): String {
+                val pan = knobValueToBalance(value)
+                val pct = (kotlin.math.abs(pan) * 100f).toInt()
+                return when {
+                    pan < -0.02f -> "L $pct%"
+                    pan > 0.02f -> "R $pct%"
+                    else -> getString(R.string.center)
+                }
+            }
+        })
+
+        binding.speakerScreen.limiterChip.setOnClickListener {
+            AudioPreferences.setOutputLimiter(!AudioPreferences.isOutputLimiterEnabled())
+            updateAudioEffectChips()
+        }
+
+        binding.speakerScreen.crossfeedChip.setOnClickListener {
+            AudioPreferences.setCrossfeed(!AudioPreferences.isCrossfeedEnabled())
+            updateAudioEffectChips()
+        }
+
+        binding.speakerScreen.monoChip.setOnClickListener {
+            AudioPreferences.setMonoOutput(!AudioPreferences.isMonoOutputEnabled())
+            updateAudioEffectChips()
+        }
+
+        updateAudioEffectChips()
+    }
+
+    private fun updateAudioEffectChips() {
+        val limiterEnabled = AudioPreferences.isOutputLimiterEnabled()
+        val crossfeedEnabled = AudioPreferences.isCrossfeedEnabled()
+        val monoEnabled = AudioPreferences.isMonoOutputEnabled()
+
+        binding.equalizerScreen.limiterToggle.setUseAccentColor(limiterEnabled)
+        binding.speakerScreen.limiterChip.setUseAccentColor(limiterEnabled)
+        binding.speakerScreen.crossfeedChip.setUseAccentColor(crossfeedEnabled)
+        binding.speakerScreen.monoChip.setUseAccentColor(monoEnabled)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (view != null) {
+            updateAudioEffectChips()
+        }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -894,6 +1022,12 @@ class Equalizer : MediaFragment() {
 
         /** Maps reverb high-frequency damping [0..1] to knob position [0..100]. */
         fun reverbDampToKnob(damp: Float): Float = (damp * 100f).coerceIn(0f, 100f)
+
+        /** Maps knob position [0..100] to stereo balance [-1..+1]. */
+        fun knobValueToBalance(knobValue: Float): Float = ((knobValue - 50f) / 50f).coerceIn(-1f, 1f)
+
+        /** Maps stereo balance [-1..+1] to knob position [0..100]. */
+        fun balanceToKnobValue(pan: Float): Float = ((pan * 50f) + 50f).coerceIn(0f, 100f)
 
         private const val SCREEN_STATE_KEY = "screen_state"
     }

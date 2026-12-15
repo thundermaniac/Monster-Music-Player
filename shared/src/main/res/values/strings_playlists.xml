@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Playlist export (M3U8) -->
+    <string name="export_playlist">Export as M3U8</string>
+    <string name="playlist_exported">Playlist exported</string>
+    <string name="playlist_export_failed">Could not export the playlist</string>
+
+    <!-- Internet radio streams imported from M3U/M3U8/PLS playlists -->
+    <string name="internet_radio">Internet radio</string>
+    <string name="no_radio_stations">No internet radio streams found. Streams (http/https entries) inside M3U, M3U8 or PLS playlists in your music folders will show up here after the next library scan.</string>
+</resources>

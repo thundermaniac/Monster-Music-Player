@@ -31,6 +31,7 @@ import app.simple.felicity.preferences.AudioPreferences
 import app.simple.felicity.preferences.BehaviourPreferences
 import app.simple.felicity.preferences.ConfigurationPreferences
 import app.simple.felicity.preferences.EqualizerPreferences
+import app.simple.felicity.preferences.OutputProfilePreferences
 import app.simple.felicity.preferences.LibraryPreferences
 import app.simple.felicity.preferences.PlayerPreferences
 import app.simple.felicity.preferences.UserInterfacePreferences
@@ -49,6 +50,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
+import kotlin.math.roundToInt
 import java.util.function.Supplier
 
 @Suppress("unused")
@@ -1099,6 +1101,138 @@ abstract class BasePreferenceFragment : MediaFragment() {
                 }
         )
 
+        val audioQualityHeader = Preference(type = PreferenceType.SUB_HEADER, title = R.string.audio_quality)
+
+        val resamplerQualityPopup = Preference(
+                title = R.string.resampler_quality,
+                summary = R.string.resampler_quality_summary,
+                icon = R.drawable.ic_memory,
+                type = PreferenceType.POPUP,
+                valueProvider = {
+                    when (AudioPreferences.getResamplerQuality()) {
+                        AudioPreferences.RESAMPLER_QUALITY_FAST -> getString(R.string.resampler_quality_fast)
+                        AudioPreferences.RESAMPLER_QUALITY_HIGH -> getString(R.string.resampler_quality_high)
+                        AudioPreferences.RESAMPLER_QUALITY_ULTRA -> getString(R.string.resampler_quality_ultra)
+                        else -> getString(R.string.resampler_quality_standard)
+                    }
+                },
+                onPreferenceAction = { view, _ ->
+                    SharedScrollViewPopup(
+                            container = requireContainerView(),
+                            anchorView = view,
+                            menuItems = listOf(
+                                    PopupMenuItem(title = R.string.resampler_quality_fast),
+                                    PopupMenuItem(title = R.string.resampler_quality_standard),
+                                    PopupMenuItem(title = R.string.resampler_quality_high),
+                                    PopupMenuItem(title = R.string.resampler_quality_ultra)
+                            ),
+                            onMenuItemClick = {
+                                val quality = when (it) {
+                                    R.string.resampler_quality_fast -> AudioPreferences.RESAMPLER_QUALITY_FAST
+                                    R.string.resampler_quality_high -> AudioPreferences.RESAMPLER_QUALITY_HIGH
+                                    R.string.resampler_quality_ultra -> AudioPreferences.RESAMPLER_QUALITY_ULTRA
+                                    else -> AudioPreferences.RESAMPLER_QUALITY_STANDARD
+                                }
+                                AudioPreferences.setResamplerQuality(quality)
+                                (view as TextView).text = getString(it)
+                            },
+                            onDismiss = {}
+                    ).show()
+                }
+        )
+
+        val cutoffChoices = listOf(0.90f, 0.93f, 0.95f, 0.97f, 0.99f)
+        fun cutoffLabel(value: Float): String = String.format(Locale.US, "%d%%", (value * 100f).roundToInt())
+
+        val resamplerCutoffPopup = Preference(
+                title = R.string.resampler_cutoff,
+                summary = R.string.resampler_cutoff_summary,
+                icon = R.drawable.ic_graphic_eq,
+                type = PreferenceType.POPUP,
+                valueProvider = {
+                    cutoffLabel(AudioPreferences.getResamplerCutoff())
+                },
+                onPreferenceAction = { view, _ ->
+                    SharedScrollViewPopup(
+                            container = requireContainerView(),
+                            anchorView = view,
+                            menuItems = cutoffChoices.map { PopupMenuItem(title = cutoffLabel(it)) },
+                            onMenuItemClick = { index ->
+                                // Items are labels, so the callback receives the item's position.
+                                val value = cutoffChoices.getOrNull(index) ?: AudioPreferences.DEFAULT_RESAMPLER_CUTOFF
+                                AudioPreferences.setResamplerCutoff(value)
+                                (view as TextView).text = cutoffLabel(value)
+                            },
+                            onDismiss = {}
+                    ).show()
+                }
+        )
+
+        val ditherToggle = Preference(
+                title = R.string.dither,
+                summary = R.string.dither_summary,
+                icon = R.drawable.ic_tonality,
+                type = PreferenceType.SWITCH,
+                onPreferenceAction = { view, _ ->
+                    AudioPreferences.setDither((view as FelicitySwitch).isChecked)
+                },
+                valueProvider = Supplier {
+                    AudioPreferences.isDitherEnabled()
+                }
+        )
+
+        val limiterToggle = Preference(
+                title = R.string.output_limiter,
+                summary = R.string.output_limiter_summary,
+                icon = R.drawable.ic_volume_up,
+                type = PreferenceType.SWITCH,
+                onPreferenceAction = { view, _ ->
+                    AudioPreferences.setOutputLimiter((view as FelicitySwitch).isChecked)
+                },
+                valueProvider = Supplier {
+                    AudioPreferences.isOutputLimiterEnabled()
+                }
+        )
+
+        val crossfeedToggle = Preference(
+                title = R.string.crossfeed,
+                summary = R.string.crossfeed_summary,
+                icon = R.drawable.ic_headset,
+                type = PreferenceType.SWITCH,
+                onPreferenceAction = { view, _ ->
+                    AudioPreferences.setCrossfeed((view as FelicitySwitch).isChecked)
+                },
+                valueProvider = Supplier {
+                    AudioPreferences.isCrossfeedEnabled()
+                }
+        )
+
+        val monoToggle = Preference(
+                title = R.string.mono_output,
+                summary = R.string.mono_output_summary,
+                icon = R.drawable.ic_headset,
+                type = PreferenceType.SWITCH,
+                onPreferenceAction = { view, _ ->
+                    AudioPreferences.setMonoOutput((view as FelicitySwitch).isChecked)
+                },
+                valueProvider = Supplier {
+                    AudioPreferences.isMonoOutputEnabled()
+                }
+        )
+
+        val perOutputProfilesToggle = Preference(
+                title = R.string.per_output_profiles,
+                summary = R.string.per_output_profiles_summary,
+                icon = R.drawable.ic_speaker,
+                type = PreferenceType.SWITCH,
+                onPreferenceAction = { view, _ ->
+                    OutputProfilePreferences.setPerOutputProfilesEnabled((view as FelicitySwitch).isChecked)
+                },
+                valueProvider = Supplier {
+                    OutputProfilePreferences.isPerOutputProfilesEnabled()
+                }
+        )
+
         val playbackHeader = Preference(type = PreferenceType.SUB_HEADER, title = R.string.playback)
 
         val stereoDownmixing = Preference(
@@ -1212,6 +1346,14 @@ abstract class BasePreferenceFragment : MediaFragment() {
             preferences.add(usbDacControl)
         }
         preferences.add(hiresToggle)
+        preferences.add(audioQualityHeader)
+        preferences.add(resamplerQualityPopup)
+        preferences.add(resamplerCutoffPopup)
+        preferences.add(ditherToggle)
+        preferences.add(limiterToggle)
+        preferences.add(crossfeedToggle)
+        preferences.add(monoToggle)
+        preferences.add(perOutputProfilesToggle)
         preferences.add(crossfadeHeader)
         preferences.add(crossfadeToggle)
         preferences.add(crossfadeDurationSlider)

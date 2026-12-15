@@ -14,6 +14,7 @@ import app.simple.felicity.dialogs.app.GenericListStyleDialog
 import app.simple.felicity.dialogs.app.GenericListStyleDialog.Companion.showListStyleDialog
 import app.simple.felicity.dialogs.playlists.CreatePlaylistDialog.Companion.showCreatePlaylistDialog
 import app.simple.felicity.dialogs.playlists.PlaylistsSort.Companion.showPlaylistsSort
+import app.simple.felicity.dialogs.playlists.RadioStationsDialog.Companion.showRadioStationsDialog
 import app.simple.felicity.extensions.fragments.BasePanelFragment
 import app.simple.felicity.preferences.PlaylistPreferences
 import app.simple.felicity.repository.models.PlaylistWithSongs
@@ -85,6 +86,10 @@ class Playlists : BasePanelFragment() {
 
         headerBinding.newPlaylist.setOnClickListener {
             childFragmentManager.showCreatePlaylistDialog()
+        }
+
+        headerBinding.radio.setOnClickListener {
+            childFragmentManager.showRadioStationsDialog()
         }
     }
 

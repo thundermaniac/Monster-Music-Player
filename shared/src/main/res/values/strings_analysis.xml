@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Audio analysis dialog -->
+    <string name="analyze_audio">Analyze Audio</string>
+    <string name="audio_analysis">Audio Analysis</string>
+    <string name="analysis_in_progress">Analyzing… %1$d%%</string>
+    <string name="analysis_decoded_as">Decoded As</string>
+    <string name="analysis_sample_peak">Sample Peak</string>
+    <string name="analysis_rms_level">RMS Level</string>
+    <string name="analysis_crest_factor">Crest Factor</string>
+    <string name="analysis_dynamic_range">Dynamic Range (DR)</string>
+    <string name="analysis_dr_too_short">Too short to measure</string>
+    <string name="analysis_clipped_samples">Clipped Samples</string>
+    <string name="analysis_dc_offset">DC Offset</string>
+    <string name="analysis_bandwidth">Estimated Bandwidth</string>
+    <string name="analysis_sharp_cutoff">%1$s (sharp cutoff)</string>
+    <string name="analysis_verdict">Verdict</string>
+    <string name="analysis_spectrum">Average Spectrum</string>
+    <string name="analysis_bit_depth_float">32-bit float</string>
+    <string name="analysis_bit_depth_integer">%1$d-bit integer</string>
+
+    <string name="analysis_verdict_clean">No signs of lossy transcoding or upsampling were found.</string>
+    <string name="analysis_verdict_lossy_format">This is a lossy format, so a high frequency cutoff is expected.</string>
+    <string name="analysis_verdict_transcode">Sharp cutoff around %1$s in a lossless file. It was likely transcoded from a lossy source.</string>
+    <string name="analysis_verdict_upsampled">Nothing above %1$s in a high sample rate file. It was likely upsampled from a lower sample rate.</string>
+    <string name="analysis_verdict_silent">The track is silent, there is nothing to analyze.</string>
+
+    <string name="analysis_error_unsupported">This device can\'t decode this audio format, so it can\'t be analyzed.</string>
+    <string name="analysis_error_no_track">No audio track was found in this file.</string>
+    <string name="analysis_error_failed">Decoding failed, the file may be damaged or unsupported.</string>
+</resources>

@@ -30,48 +30,31 @@ object PcmInfoFormatter {
      *         or an empty string if no metadata is available.
      */
     fun formatPcmInfo(audio: Audio): String {
-        return buildString {
-            if (PlayerPreferences.getPcmInfoMode() == PlayerPreferences.PCM_INFO_MODE_SAMPLING_RATE) {
-                if (audio.bitPerSample > 0) {
-                    append("${audio.bitPerSample}bit")
-                }
+        val ext = audio.uri?.substringAfterLast('.', "")
+            ?.substringBefore('?')
+            ?.uppercase()
+            ?.takeIf { it.isNotBlank() && it.length <= 6 }
 
-                if (audio.sampleRate > 0) {
-                    if (isNotEmpty()) append(" ")
-                    append(audio.sampleRate.toKhzString())
-                }
-            }
+        val bitDepthStr = if (audio.bitPerSample > 0) "${audio.bitPerSample}bit" else null
+        val sampleRateStr = if (audio.sampleRate > 0) audio.sampleRate.toKhzString() else null
+        val bitrateStr = if (audio.bitrate > 0) audio.getProperBitrate() else null
 
-            if (PlayerPreferences.getPcmInfoMode() == PlayerPreferences.PCM_INFO_MODE_BITRATE) {
-                append(audio.getProperBitrate())
-
-                val ext = audio.uri?.substringAfterLast('.', "")?.uppercase()
-                if (!ext.isNullOrEmpty()) {
-                    if (isNotEmpty()) append(" ")
-                    append(ext)
-                }
-            }
-
-            if (PlayerPreferences.getPcmInfoMode() == PlayerPreferences.PCM_INFO_MODE_QUALITY) {
-                when (audio.audioQuality) {
-                    Audio.AUDIO_QUALITY_LQ -> {
-                        append("LQ")
-                    }
-                    Audio.AUDIO_QUALITY_HQ -> {
-                        append("HQ")
-                    }
-                    Audio.AUDIO_QUALITY_LOSSLESS -> {
-                        append("Lossless")
-                    }
-                    Audio.AUDIO_QUALITY_HI_RES -> {
-                        append("Hi-Res")
-                    }
-                    Audio.AUDIO_QUALITY_MQ -> {
-                        append("MQ")
-                    }
-                }
-            }
+        val qualityStr = when (audio.audioQuality) {
+            Audio.AUDIO_QUALITY_LQ -> "LQ"
+            Audio.AUDIO_QUALITY_HQ -> "HQ"
+            Audio.AUDIO_QUALITY_LOSSLESS -> "Lossless"
+            Audio.AUDIO_QUALITY_HI_RES -> "Hi-Res"
+            Audio.AUDIO_QUALITY_MQ -> "MQ"
+            else -> null
         }
+
+        val parts = when (PlayerPreferences.getPcmInfoMode()) {
+            PlayerPreferences.PCM_INFO_MODE_SAMPLING_RATE -> listOfNotNull(ext, bitDepthStr, sampleRateStr)
+            PlayerPreferences.PCM_INFO_MODE_BITRATE -> listOfNotNull(ext, bitrateStr, sampleRateStr)
+            else -> listOfNotNull(qualityStr, bitDepthStr, sampleRateStr ?: bitrateStr)
+        }
+
+        return parts.joinToString(" • ")
     }
 
     /**

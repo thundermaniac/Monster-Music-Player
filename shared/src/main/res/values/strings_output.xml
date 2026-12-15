@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="per_output_profiles">Separate settings per output</string>
+    <string name="per_output_profiles_summary">Keep separate equalizer settings for the speaker, wired headphones, Bluetooth and USB DAC, and switch automatically when the output changes.</string>
+    <string name="output_connection">Connection</string>
+    <string name="bluetooth_codec_permission_hint">tap to allow Bluetooth access and show the codec</string>
+</resources>

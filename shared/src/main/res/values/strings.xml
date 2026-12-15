@@ -595,4 +595,36 @@
     <string name="felicity_inure_bundle">Felicity &amp; Inure Bundle</string>
     <string name="felicity_inure_bundle_summary">Get 20% discount on purchasing Felicity &amp; Inure together.</string>
     <string name="drag_lock">Drag Lock</string>
+    <!-- Audio quality -->
+    <string name="audio_quality">Audio Quality</string>
+    <string name="resampler_quality">Resampler Quality</string>
+    <string name="resampler_quality_summary">How carefully audio is converted when the song\'s sample rate differs from the output. Higher sounds cleaner but uses more battery. Applies from the next song.</string>
+    <string name="resampler_quality_fast">Fast (80 dB)</string>
+    <string name="resampler_quality_standard">Standard (100 dB)</string>
+    <string name="resampler_quality_high">High (120 dB)</string>
+    <string name="resampler_quality_ultra">Very High (SoX-class, 150 dB)</string>
+    <string name="resampler_cutoff">Resampler Cutoff</string>
+    <string name="resampler_cutoff_summary">Highest frequency kept unchanged, as a share of the lower Nyquist frequency. Higher keeps more treble but needs a longer filter (more battery). Applies from the next song.</string>
+    <string name="dither">Dither</string>
+    <string name="dither_summary">Adds very low noise when audio is reduced to 16-bit or 24-bit, which removes harsh distortion in quiet parts and fade-outs. Has no effect with Hi-Res (float) output.</string>
+    <string name="output_limiter">Output Limiter</string>
+    <string name="output_limiter_summary">Stops loud boosts from the preamp, equalizer or bass from clipping, so you can raise them without distortion.</string>
+    <string name="signal_levels">Signal levels</string>
+    <string name="crossfeed">Headphone Crossfeed</string>
+    <string name="crossfeed_summary">Mixes a little of each side into the other ear, like listening to speakers. Makes hard left/right recordings less tiring on headphones.</string>
+    <string name="mono_output">Mono Output</string>
+    <string name="mono_output_summary">Plays the same sound in both ears. Useful with a single earbud or a mono speaker.</string>
+    <!-- Poweramp-inspired UI redesign labels -->
+    <string name="audio_info">Audio Info</string>
+    <string name="balance">Balance</string>
+    <string name="limiter">Limiter</string>
+    <string name="effects">Effects</string>
+    <string name="view_artwork">Artwork</string>
+    <string name="view_lyrics">Lyrics</string>
+    <string name="view_visualizer">Visualizer</string>
+    <string name="now_playing">Now Playing</string>
+    <string name="close">Close</string>
+    <string name="eq_active">Active</string>
+    <string name="eq_bypassed">Bypassed</string>
+    <string name="play_all">Play All</string>
 </resources>

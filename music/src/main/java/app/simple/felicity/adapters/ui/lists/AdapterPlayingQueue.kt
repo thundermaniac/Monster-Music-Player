@@ -99,14 +99,12 @@ class AdapterPlayingQueue(initial: List<Audio>) : FastScrollAdapter<AdapterPlayi
      */
     override fun onBind(holder: QueueHolder, position: Int, isLightBind: Boolean) {
         holder.bind(songs[position], isLightBind)
-        // Songs before the currently playing one look "faded out" — they've already had their
-        // moment in the spotlight, so we dim them a little as a polite reminder.
-        holder.itemView.alpha = if (position < currentPosition) PAST_SONG_ALPHA else 1f
+        applyQueueRowHighlight(holder, position)
     }
 
     override fun onBindPayload(holder: QueueHolder, position: Int, payloads: MutableList<Any>): Boolean {
         if (payloads.contains(ALPHA_PAYLOAD_TAG)) {
-            holder.itemView.alpha = if (position < currentPosition) PAST_SONG_ALPHA else 1f
+            applyQueueRowHighlight(holder, position)
             return true
         }
         if (payloads.contains(QUEUE_LOCKED_PAYLOAD_TAG)) {
@@ -114,6 +112,18 @@ class AdapterPlayingQueue(initial: List<Audio>) : FastScrollAdapter<AdapterPlayi
             return true
         }
         return super.onBindPayload(holder, position, payloads)
+    }
+
+    private fun applyQueueRowHighlight(holder: QueueHolder, position: Int) {
+        // Songs before the currently playing one are softly dimmed; the active track
+        // gets accent-tinted title text like Poweramp's queue highlight.
+        holder.itemView.alpha = if (position < currentPosition) PAST_SONG_ALPHA else 1f
+        val titleColor = if (position == currentPosition) {
+            ThemeManager.accent.primaryAccentColor
+        } else {
+            ThemeManager.theme.textViewTheme.primaryTextColor
+        }
+        holder.binding.title.setTextColor(titleColor)
     }
 
     override fun getItemCount(): Int = songs.size
@@ -200,6 +210,12 @@ class AdapterPlayingQueue(initial: List<Audio>) : FastScrollAdapter<AdapterPlayi
 
     internal fun onDragEnded() {
         isDragInProgress = false
+        val newCurrent = MediaPlaybackManager.getCurrentSongPosition()
+        if (newCurrent != currentPosition) {
+            updateCurrentPosition(newCurrent)
+        } else if (songs.isNotEmpty()) {
+            notifyItemRangeChanged(0, songs.size, ALPHA_PAYLOAD_TAG)
+        }
         val pending = pendingList
         pendingList = null
         if (pending != null) {

@@ -342,6 +342,21 @@
                     app:drawableTintStyle="regular"
                     app:textColorStyle="primary" />
 
+                <!-- Audio analysis row — decodes the song and measures levels, DR and spectrum -->
+                <app.simple.felicity.decorations.ripple.DynamicRippleTextView
+                    android:id="@+id/analyze_audio"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:padding="@dimen/padding_10"
+                    android:text="@string/analyze_audio"
+                    android:textSize="@dimen/text_size_14"
+                    android:drawablePadding="@dimen/padding_10"
+                    app:appFontStyle="bold"
+                    app:drawableStartCompat="@drawable/ic_equalizer_16dp"
+                    app:drawableTintStyle="regular"
+                    app:textColorStyle="primary" />
+
                 <!-- Lyrics row -->
                 <app.simple.felicity.decorations.ripple.DynamicRippleTextView
                     android:id="@+id/lyrics"

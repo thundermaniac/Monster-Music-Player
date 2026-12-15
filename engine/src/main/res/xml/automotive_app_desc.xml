@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Tells Android Auto that this app is a media app, so it shows up in the car's app list
+     and can browse the library through FelicityPlayerService (MediaLibraryService). -->
+<automotiveApp>
+    <uses name="media" />
+</automotiveApp>

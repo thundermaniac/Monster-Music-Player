@@ -58,7 +58,17 @@ data class AudioPipelineSnapshot(
         val deviceName: String,         // e.g., "realme Buds T310"
         val deviceBitDepthIn: Int,      // e.g., 16
         val deviceBitDepthOut: Int,     // e.g., 24
-        val deviceSampleRate: Int
+        val deviceSampleRate: Int,
+
+        /** Output transport, e.g. "Bluetooth · LDAC · 96000 Hz · 24-bit", "Wired", "Speaker", "USB DAC". */
+        val outputConnection: String = "",
+
+        /**
+         * Measured signal levels since the previous snapshot, e.g.
+         * "Peak in -3.2 dBFS · Peak out -0.3 dBFS · Headroom 0.3 dB · Clipped 0 · Limiter -1.1 dB".
+         * Empty when the DSP engine has not processed any audio yet.
+         */
+        val signalMeters: String = ""
 ) {
     override fun toString(): String {
         return "AudioPipelineSnapshot(trackFormat='$trackFormat'," +
@@ -87,6 +97,7 @@ data class AudioPipelineSnapshot(
                 " deviceName='$deviceName'," +
                 " deviceBitDepthIn=$deviceBitDepthIn," +
                 " deviceBitDepthOut=$deviceBitDepthOut," +
-                " deviceSampleRate=$deviceSampleRate)"
+                " deviceSampleRate=$deviceSampleRate," +
+                " outputConnection='$outputConnection')"
     }
 }

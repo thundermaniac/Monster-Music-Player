@@ -1,151 +1,248 @@
+<?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:orientation="horizontal"
-    android:baselineAligned="false">
+    android:baselineAligned="false"
+    android:orientation="horizontal">
 
     <app.simple.felicity.decorations.equalizer.SpeakersWaveView
         android:id="@+id/speakers_radar"
-        android:layout_weight="1"
         android:layout_width="0dp"
+        android:layout_height="match_parent"
         android:layout_margin="@dimen/padding_10"
-        android:layout_height="match_parent" />
+        android:layout_weight="1" />
 
-    <HorizontalScrollView
+    <LinearLayout
         android:layout_width="0dp"
         android:layout_height="match_parent"
         android:layout_weight="1"
-        android:fadingEdgeLength="@dimen/padding_25"
-        android:requiresFadingEdge="horizontal"
-        android:fadingEdge="horizontal"
-        android:scrollbars="none">
+        android:orientation="vertical">
 
-        <LinearLayout
-            android:layout_width="wrap_content"
-            android:layout_height="match_parent"
-            android:orientation="horizontal"
-            android:clipChildren="true"
-            android:gravity="center_vertical">
+        <HorizontalScrollView
+            android:id="@+id/effects_strip"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginHorizontal="@dimen/padding_10"
+            android:layout_marginTop="@dimen/padding_10"
+            android:fadingEdge="horizontal"
+            android:fadingEdgeLength="@dimen/padding_15"
+            android:requiresFadingEdge="horizontal"
+            android:scrollbars="none">
 
-            <!-- Bass -->
             <LinearLayout
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginHorizontal="@dimen/padding_15"
-                android:orientation="vertical"
-                android:gravity="center">
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
 
-                <app.simple.felicity.decorations.knobs.FelicityKnobView
-                    android:id="@+id/bass_knob"
-                    android:layout_width="@dimen/balance_knob_dimension"
-                    android:layout_height="@dimen/balance_knob_dimension" />
-
-                <app.simple.felicity.decorations.typeface.TypeFaceTextView
-                    android:id="@+id/bass_label"
+                <app.simple.felicity.decorations.highlight.HighlightTextView
+                    android:id="@+id/limiter_chip"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="@dimen/padding_10"
-                    android:gravity="center"
-                    android:text="@string/bass"
+                    android:paddingHorizontal="@dimen/padding_12"
+                    android:paddingVertical="@dimen/padding_5"
+                    android:text="@string/limiter"
                     android:textSize="@dimen/text_size_12"
-                    android:ellipsize="marquee"
-                    android:marqueeRepeatLimit="marquee_forever"
-                    android:maxLines="2"
                     app:appFontStyle="bold"
-                    app:textColorStyle="heading" />
+                    app:highlightMode="auto"
+                    app:textColorStyle="primary" />
+
+                <app.simple.felicity.decorations.highlight.HighlightTextView
+                    android:id="@+id/crossfeed_chip"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="@dimen/padding_8"
+                    android:paddingHorizontal="@dimen/padding_12"
+                    android:paddingVertical="@dimen/padding_5"
+                    android:text="@string/crossfeed"
+                    android:textSize="@dimen/text_size_12"
+                    app:appFontStyle="bold"
+                    app:highlightMode="auto"
+                    app:textColorStyle="primary" />
+
+                <app.simple.felicity.decorations.highlight.HighlightTextView
+                    android:id="@+id/mono_chip"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="@dimen/padding_8"
+                    android:paddingHorizontal="@dimen/padding_12"
+                    android:paddingVertical="@dimen/padding_5"
+                    android:text="@string/mono_output"
+                    android:textSize="@dimen/text_size_12"
+                    app:appFontStyle="bold"
+                    app:highlightMode="auto"
+                    app:textColorStyle="primary" />
 
             </LinearLayout>
 
-            <!-- Treble -->
+        </HorizontalScrollView>
+
+        <HorizontalScrollView
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:fadingEdge="horizontal"
+            android:fadingEdgeLength="@dimen/padding_25"
+            android:requiresFadingEdge="horizontal"
+            android:scrollbars="none">
+
             <LinearLayout
                 android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginHorizontal="@dimen/padding_15"
-                android:orientation="vertical"
-                android:gravity="center">
+                android:layout_height="match_parent"
+                android:clipChildren="true"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
 
-                <app.simple.felicity.decorations.knobs.FelicityKnobView
-                    android:id="@+id/treble_knob"
-                    android:layout_width="@dimen/balance_knob_dimension"
-                    android:layout_height="@dimen/balance_knob_dimension" />
-
-                <app.simple.felicity.decorations.typeface.TypeFaceTextView
-                    android:id="@+id/treble_label"
+                <!-- Bass -->
+                <LinearLayout
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="@dimen/padding_10"
+                    android:layout_marginHorizontal="@dimen/padding_15"
                     android:gravity="center"
-                    android:text="@string/treble"
-                    android:textSize="@dimen/text_size_12"
-                    android:ellipsize="marquee"
-                    android:marqueeRepeatLimit="marquee_forever"
-                    android:maxLines="2"
-                    app:appFontStyle="bold"
-                    app:textColorStyle="heading" />
+                    android:orientation="vertical">
+
+                    <app.simple.felicity.decorations.knobs.FelicityKnobView
+                        android:id="@+id/bass_knob"
+                        android:layout_width="@dimen/balance_knob_dimension"
+                        android:layout_height="@dimen/balance_knob_dimension" />
+
+                    <app.simple.felicity.decorations.typeface.TypeFaceTextView
+                        android:id="@+id/bass_label"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="@dimen/padding_10"
+                        android:ellipsize="marquee"
+                        android:gravity="center"
+                        android:marqueeRepeatLimit="marquee_forever"
+                        android:maxLines="2"
+                        android:text="@string/bass"
+                        android:textSize="@dimen/text_size_12"
+                        app:appFontStyle="bold"
+                        app:textColorStyle="heading" />
+
+                </LinearLayout>
+
+                <!-- Treble -->
+                <LinearLayout
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginHorizontal="@dimen/padding_15"
+                    android:gravity="center"
+                    android:orientation="vertical">
+
+                    <app.simple.felicity.decorations.knobs.FelicityKnobView
+                        android:id="@+id/treble_knob"
+                        android:layout_width="@dimen/balance_knob_dimension"
+                        android:layout_height="@dimen/balance_knob_dimension" />
+
+                    <app.simple.felicity.decorations.typeface.TypeFaceTextView
+                        android:id="@+id/treble_label"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="@dimen/padding_10"
+                        android:ellipsize="marquee"
+                        android:gravity="center"
+                        android:marqueeRepeatLimit="marquee_forever"
+                        android:maxLines="2"
+                        android:text="@string/treble"
+                        android:textSize="@dimen/text_size_12"
+                        app:appFontStyle="bold"
+                        app:textColorStyle="heading" />
+
+                </LinearLayout>
+
+                <!-- Balance -->
+                <LinearLayout
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginHorizontal="@dimen/padding_15"
+                    android:gravity="center"
+                    android:orientation="vertical">
+
+                    <app.simple.felicity.decorations.knobs.FelicityKnobView
+                        android:id="@+id/balance_knob"
+                        android:layout_width="@dimen/balance_knob_dimension"
+                        android:layout_height="@dimen/balance_knob_dimension" />
+
+                    <app.simple.felicity.decorations.typeface.TypeFaceTextView
+                        android:id="@+id/balance_label"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="@dimen/padding_10"
+                        android:ellipsize="marquee"
+                        android:gravity="center"
+                        android:marqueeRepeatLimit="marquee_forever"
+                        android:maxLines="2"
+                        android:text="@string/balance"
+                        android:textSize="@dimen/text_size_12"
+                        app:appFontStyle="bold"
+                        app:textColorStyle="heading" />
+
+                </LinearLayout>
+
+                <!-- Stereo Widening -->
+                <LinearLayout
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginHorizontal="@dimen/padding_15"
+                    android:gravity="center"
+                    android:orientation="vertical">
+
+                    <app.simple.felicity.decorations.knobs.FelicityKnobView
+                        android:id="@+id/stereo_widening_knob"
+                        android:layout_width="@dimen/balance_knob_dimension"
+                        android:layout_height="@dimen/balance_knob_dimension" />
+
+                    <app.simple.felicity.decorations.typeface.TypeFaceTextView
+                        android:id="@+id/stereo_widening_label"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="@dimen/padding_10"
+                        android:ellipsize="marquee"
+                        android:gravity="center"
+                        android:marqueeRepeatLimit="marquee_forever"
+                        android:maxLines="2"
+                        android:text="@string/stereo_widening"
+                        android:textSize="@dimen/text_size_12"
+                        app:appFontStyle="bold"
+                        app:textColorStyle="heading" />
+
+                </LinearLayout>
+
+                <!-- Tape Saturation -->
+                <LinearLayout
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginHorizontal="@dimen/padding_15"
+                    android:gravity="center"
+                    android:orientation="vertical">
+
+                    <app.simple.felicity.decorations.knobs.FelicityKnobView
+                        android:id="@+id/tape_saturation_knob"
+                        android:layout_width="@dimen/balance_knob_dimension"
+                        android:layout_height="@dimen/balance_knob_dimension" />
+
+                    <app.simple.felicity.decorations.typeface.TypeFaceTextView
+                        android:id="@+id/tape_saturation_label"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="@dimen/padding_10"
+                        android:ellipsize="marquee"
+                        android:gravity="center"
+                        android:marqueeRepeatLimit="marquee_forever"
+                        android:maxLines="2"
+                        android:text="@string/tape_saturation"
+                        android:textSize="@dimen/text_size_12"
+                        app:appFontStyle="bold"
+                        app:textColorStyle="heading" />
+
+                </LinearLayout>
 
             </LinearLayout>
 
-            <!-- Stereo Widening -->
-            <LinearLayout
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginHorizontal="@dimen/padding_15"
-                android:orientation="vertical"
-                android:gravity="center">
+        </HorizontalScrollView>
 
-                <app.simple.felicity.decorations.knobs.FelicityKnobView
-                    android:id="@+id/stereo_widening_knob"
-                    android:layout_width="@dimen/balance_knob_dimension"
-                    android:layout_height="@dimen/balance_knob_dimension" />
-
-                <app.simple.felicity.decorations.typeface.TypeFaceTextView
-                    android:id="@+id/stereo_widening_label"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="@dimen/padding_10"
-                    android:gravity="center"
-                    android:text="@string/stereo_widening"
-                    android:textSize="@dimen/text_size_12"
-                    android:ellipsize="marquee"
-                    android:marqueeRepeatLimit="marquee_forever"
-                    android:maxLines="2"
-                    app:appFontStyle="bold"
-                    app:textColorStyle="heading" />
-
-            </LinearLayout>
-
-            <!-- Tape Saturation -->
-            <LinearLayout
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginHorizontal="@dimen/padding_15"
-                android:orientation="vertical"
-                android:gravity="center">
-
-                <app.simple.felicity.decorations.knobs.FelicityKnobView
-                    android:id="@+id/tape_saturation_knob"
-                    android:layout_width="@dimen/balance_knob_dimension"
-                    android:layout_height="@dimen/balance_knob_dimension" />
-
-                <app.simple.felicity.decorations.typeface.TypeFaceTextView
-                    android:id="@+id/tape_saturation_label"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="@dimen/padding_10"
-                    android:gravity="center"
-                    android:text="@string/tape_saturation"
-                    android:textSize="@dimen/text_size_12"
-                    android:ellipsize="marquee"
-                    android:marqueeRepeatLimit="marquee_forever"
-                    android:maxLines="2"
-                    app:appFontStyle="bold"
-                    app:textColorStyle="heading" />
-
-            </LinearLayout>
-
-        </LinearLayout>
-
-    </HorizontalScrollView>
+    </LinearLayout>
 
 </LinearLayout>

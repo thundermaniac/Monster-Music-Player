@@ -131,7 +131,8 @@ static constexpr int UAC_MAX_TERMINALS = 8;
 static constexpr int UAC_MAX_FEATURE_UNITS = 8;
 static constexpr int UAC_MAX_CLOCK_SOURCES = 4;
 static constexpr int UAC_MAX_ALT_SETTINGS = 16;
-static constexpr int UAC_MAX_SAMPLE_RATES = 12;
+// 32 entries so DACs that list every rate from 8 kHz up to 705.6/768 kHz keep their highest rates.
+static constexpr int UAC_MAX_SAMPLE_RATES = 32;
 
 /**
  * Represents a single USB audio input terminal (where audio enters the DAC's

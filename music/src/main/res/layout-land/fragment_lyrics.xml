@@ -55,7 +55,26 @@
             android:layout_weight="0.80"
             android:clipChildren="false"
             android:clipToPadding="false"
-            android:orientation="vertical">
+            android:orientation="vertical"
+            app:navigationPaddingRequired="false"
+            app:statusPaddingRequired="true">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/padding_5"
+                android:gravity="start|center_vertical"
+                android:orientation="horizontal">
+
+                <app.simple.felicity.decorations.ripple.DynamicRippleImageButton
+                    android:id="@+id/back_button"
+                    android:layout_width="@dimen/min_touch_target_size"
+                    android:layout_height="@dimen/min_touch_target_size"
+                    android:contentDescription="@string/close"
+                    android:src="@drawable/ic_arrow_back"
+                    app:buttonTintType="regular" />
+
+            </LinearLayout>
 
             <Space
                 android:layout_width="match_parent"

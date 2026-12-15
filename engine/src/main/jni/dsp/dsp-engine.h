@@ -12,8 +12,13 @@
  *   4. Stereo widening via M/S matrix
  *   5. Constant-power pan / balance
  *   6. Tape-style soft saturation via algebraic sigmoid
+ *   6a. Sound effects, each bypassed when off: Bass Enhance -> Loudness -> Clarity ->
+ *       Spatial Audio -> Volume Leveler
  *   7. Freeverb-style stereo reverb (parallel combs + series allpasses) — gated by [reverbEnabled]
- *   8. Mono downmix → output-latency pre-delay ring buffer → visualizer FFT trigger
+ *   8. Optional mono mix
+ *   9. Optional output peak limiter (keeps preamp / EQ boosts from clipping)
+ *  10. Optional TPDF dither for 16-bit or 24-bit integer output
+ *  11. Mono downmix → output-latency pre-delay ring buffer → visualizer FFT trigger
  *
  * The visualizer stage (#8) routes the mono downmix through a circular pre-delay buffer
  * before it reaches the FFT accumulator. The read cursor lags the write cursor by exactly
@@ -33,6 +38,47 @@
 
 /** Number of ISO 10-band graphic equalizer bands. */
 static constexpr int kDspEqBandCount = 10;
+
+/**
+ * Maximum number of EQ filter bands the engine can run at once. The graphic EQ uses the
+ * first [kDspEqBandCount]; parametric presets (for example AutoEq imports) may use up to this many.
+ */
+static constexpr int kDspMaxEqBands = 64;
+
+/**
+ * Parametric band "type" values sent from Kotlin. The low 8 bits pick the filter shape and
+ * bits 8-9 pick the channel, so presets keep both in one int.
+ */
+static constexpr int kPeqTypePeaking = 0;
+static constexpr int kPeqTypeLowShelf = 1;
+static constexpr int kPeqTypeHighShelf = 2;
+static constexpr int kPeqTypeLowPass = 3;
+static constexpr int kPeqTypeHighPass = 4;
+static constexpr int kPeqTypeBandPass = 5;
+static constexpr int kPeqTypeNotch = 6;
+static constexpr int kPeqTypeMask = 0xFF;
+static constexpr int kPeqChannelShift = 8;
+static constexpr int kPeqChannelBoth = 0;
+static constexpr int kPeqChannelLeft = 1;
+static constexpr int kPeqChannelRight = 2;
+
+/** Crossfeed delay ring size in samples (power of two); covers 0.3 ms even at 768 kHz. */
+static constexpr int kCrossfeedDelaySize = 512;
+
+/**
+ * Spatial Audio ring-buffer size in samples (power of two). The longest early-reflection tap
+ * is about 26 ms, which is ~20000 samples at 768 kHz, so 32768 covers every supported rate.
+ */
+static constexpr int kSpatialBufSize = 32768;
+
+/** Bitmask equal to (kSpatialBufSize - 1) for fast wrap-around. */
+static constexpr int kSpatialBufMask = kSpatialBufSize - 1;
+
+/** Number of early-reflection taps per side in the Spatial Audio stage. */
+static constexpr int kSpatialTapCount = 4;
+
+/** Default limiter ceiling (linear), about -0.3 dBFS. */
+static constexpr float kDspLimiterDefaultCeiling = 0.966f;
 
 /** Maximum number of audio channels supported by the engine. */
 static constexpr int kDspMaxChannels = 2;
@@ -124,22 +170,26 @@ struct ReverbChannel {
 /**
  * Normalized second-order IIR biquad coefficients (a0 = 1).
  * Layout: b0, b1, b2, a1, a2 (Direct Form II Transposed convention).
+ *
+ * Stored in 64-bit double precision. Low-frequency filters at high sample rates have poles
+ * very close to the unit circle, where 32-bit float coefficients and state add audible noise
+ * and can shift the filter's frequency. 64-bit keeps them accurate.
  */
 struct BiquadCoeffs {
-    float b0 = 1.f; ///< Feed-forward coefficient for x[n].
-    float b1 = 0.f; ///< Feed-forward coefficient for x[n-1].
-    float b2 = 0.f; ///< Feed-forward coefficient for x[n-2].
-    float a1 = 0.f; ///< Feedback coefficient for y[n-1] (sign-positive convention).
-    float a2 = 0.f; ///< Feedback coefficient for y[n-2].
+    double b0 = 1.0; ///< Feed-forward coefficient for x[n].
+    double b1 = 0.0; ///< Feed-forward coefficient for x[n-1].
+    double b2 = 0.0; ///< Feed-forward coefficient for x[n-2].
+    double a1 = 0.0; ///< Feedback coefficient for y[n-1] (sign-positive convention).
+    double a2 = 0.0; ///< Feedback coefficient for y[n-2].
 };
 
 /**
- * Direct Form II Transposed biquad state for a single channel.
+ * Direct Form II Transposed biquad state for a single channel, in 64-bit double precision.
  * Holds the two delay-line values {w1, w2}.
  */
 struct BiquadState {
-    float w1 = 0.f; ///< First delay register.
-    float w2 = 0.f; ///< Second delay register.
+    double w1 = 0.0; ///< First delay register.
+    double w2 = 0.0; ///< Second delay register.
 };
 
 /**
@@ -169,20 +219,33 @@ struct DspContext {
      * toward [eqTargetCoeffs] at the start of every audio callback so changes from the
      * UI land gradually rather than as a hard jump.
      */
-    BiquadCoeffs eqCoeffs[kDspEqBandCount];
+    BiquadCoeffs eqCoeffs[kDspMaxEqBands];
 
     /**
      * Desired biquad coefficients written by the Kotlin layer via JNI setters.
      * The audio callback interpolates [eqCoeffs] toward these values each frame using
      * [kCoeffSmoothAlpha], which is what prevents the zipper crackling on rapid drags.
      */
-    BiquadCoeffs eqTargetCoeffs[kDspEqBandCount];
+    BiquadCoeffs eqTargetCoeffs[kDspMaxEqBands];
 
     /**
      * Per-channel per-band biquad state.
      * Indexing: eqState[channel][band] — channel 0 = left/mono, channel 1 = right.
      */
-    BiquadState eqState[kDspMaxChannels][kDspEqBandCount];
+    BiquadState eqState[kDspMaxChannels][kDspMaxEqBands];
+
+    /** Which channel each EQ band filters: kPeqChannelBoth, kPeqChannelLeft or kPeqChannelRight. */
+    int eqChannel[kDspMaxEqBands];
+
+    /** Number of EQ bands the user has configured (10 for graphic mode, 1..64 for parametric). */
+    int eqActiveBands;
+
+    /**
+     * Number of EQ bands the audio loop actually runs. It can be larger than [eqActiveBands]
+     * for a few buffers after bands are removed, so removed bands fade out smoothly instead
+     * of clicking. It shrinks back once those bands have settled to identity.
+     */
+    int eqProcessBands;
 
     /** When false only the 10-band peaking EQ stage is skipped; bass and treble remain active. */
     bool eqEnabled;
@@ -331,6 +394,135 @@ struct DspContext {
      * correctly when the sample rate changes without requiring a redundant JNI call.
      */
     int outputLatencyMs;
+
+    /**
+     * Headphone crossfeed: each ear also gets a quieter, low-passed and slightly delayed copy
+     * of the other channel, like listening to speakers. Reduces fatigue from hard-panned mixes.
+     */
+    bool crossfeedEnabled;
+
+    /** Level of the crossed signal (linear, 0..0.5) and the matching loudness compensation. */
+    float crossfeedGain;
+    float crossfeedNorm;
+
+    /** One-pole low-pass coefficient (~700 Hz) and its per-channel state. */
+    double crossfeedLpCoeff;
+    double crossfeedLpL;
+    double crossfeedLpR;
+
+    /** Delay lines for the crossed signal and their shared write position and length. */
+    float crossfeedDelayL[kCrossfeedDelaySize];
+    float crossfeedDelayR[kCrossfeedDelaySize];
+    int crossfeedDelayPos;
+    int crossfeedDelaySamples;
+
+    /** When true the stereo output is summed to mono (L = R = (L + R) / 2). */
+    bool monoOutput;
+
+    /** When true the output peak limiter runs; it stops boosted audio from clipping. */
+    bool limiterEnabled;
+
+    /** Limiter ceiling as a linear peak value in (0, 1]. */
+    float limiterCeiling;
+
+    /** Current limiter gain (1.0 = no reduction). Moves down instantly, recovers with [limiterReleaseCoeff]. */
+    float limiterGain;
+
+    /** One-pole release coefficient for the limiter, derived from the sample rate (~80 ms). */
+    float limiterReleaseCoeff;
+
+    /** Target bit depth for TPDF dither: 0 = off, 16 or 24. */
+    int ditherBits;
+
+    /** xorshift32 random state for the dither noise generator. Never zero. */
+    unsigned int ditherSeed;
+
+    /**
+     * Signal meters for the Audio Info screen, held as maximums since the last read
+     * (nativeDspReadMeters resets them). Peaks are linear; 1.0 = 0 dBFS.
+     */
+    float meterPeakIn;        ///< Highest sample entering the DSP chain (after preamp).
+    float meterPeakPreLimit;  ///< Highest sample after all effects, before the limiter.
+    float meterPeakOut;       ///< Highest sample leaving the DSP chain.
+    float meterClipped;       ///< Samples above full scale before the limiter (would clip).
+    float meterLimiterMin;    ///< Lowest limiter gain (1.0 = never reduced).
+
+    /* ------------------------------------------------------------------------------------
+     * Sound effects (Bass Enhance, Loudness, Clarity, Spatial Audio, Volume Leveler).
+     * They run after saturation and before reverb. "Cur" values are touched only by the
+     * audio thread and ramp toward the targets written by the JNI setters.
+     * ------------------------------------------------------------------------------------ */
+
+    /* ---- Bass Enhance (psychoacoustic harmonics + low shelf) ---- */
+    bool bassEnhEnabled;
+    float bassEnhAmount;        ///< Target strength [0, 1].
+    float bassEnhAmountCur;     ///< Ramped strength (audio thread).
+    float bassEnhCutoffHz;      ///< Bass isolation cutoff [60, 150] Hz.
+    double bassEnhEnv;          ///< Peak envelope of the isolated bass (audio thread).
+    double bassEnhEnvRelease;   ///< Envelope release coefficient (~50 ms).
+    BiquadCoeffs bassEnhLpCoeffs, bassEnhLpTarget;       ///< Isolation low-pass at cutoff.
+    BiquadCoeffs bassEnhHpCoeffs, bassEnhHpTarget;       ///< Harmonic band-pass, high-pass at cutoff.
+    BiquadCoeffs bassEnhBpLpCoeffs, bassEnhBpLpTarget;   ///< Harmonic band-pass, low-pass at 4x cutoff.
+    BiquadCoeffs bassEnhShelfCoeffs, bassEnhShelfTarget; ///< Optional low shelf at cutoff.
+    BiquadState bassEnhLpState;   ///< Runs on the mid (L+R)/2 signal.
+    BiquadState bassEnhHpState;
+    BiquadState bassEnhBpLpState;
+    BiquadState bassEnhShelfState[kDspMaxChannels];
+
+    /* ---- Loudness compensation (equal-loudness shelves) ---- */
+    bool loudnessEnabled;
+    float loudnessLevel;        ///< Listening level [0, 100]; 100 = no compensation.
+    BiquadCoeffs loudLowCoeffs, loudLowTarget;
+    BiquadCoeffs loudHighCoeffs, loudHighTarget;
+    BiquadState loudLowState[kDspMaxChannels];
+    BiquadState loudHighState[kDspMaxChannels];
+
+    /* ---- Clarity (high-band exciter + dynamic presence) ---- */
+    bool clarityEnabled;
+    float clarityAmount;        ///< Target strength [0, 1].
+    float clarityAmountCur;     ///< Ramped strength (audio thread).
+    BiquadCoeffs clarityHpCoeffs;     ///< 2nd-order high-pass isolating the presence band.
+    BiquadCoeffs clarityHarmHpCoeffs; ///< High-pass cleaning up the generated harmonics.
+    BiquadState clarityHpState[kDspMaxChannels];
+    BiquadState clarityHarmHpState[kDspMaxChannels];
+    float clarityEnvHi;         ///< Envelope of the high band (linked stereo).
+    float clarityEnvFull;       ///< Envelope of the full band (linked stereo).
+    float clarityEnvCoeff;      ///< One-pole envelope coefficient (~30 ms).
+
+    /* ---- Spatial Audio (speaker virtualization for headphones, stereo only) ---- */
+    bool spatialEnabled;
+    float spatialAmount;        ///< Target strength [0, 1].
+    float spatialAmountCur;     ///< Ramped strength (audio thread).
+    float spatialRoomParam;     ///< Room size [0, 1]; scales the early-reflection taps.
+    bool spatialRunning;        ///< Audio thread: true while the stage is processing.
+    float *spatialBufL;         ///< Input history, left (kSpatialBufSize, heap).
+    float *spatialBufR;         ///< Input history, right (kSpatialBufSize, heap).
+    float *spatialSurL;         ///< Virtual surround-left feed history (heap).
+    float *spatialSurR;         ///< Virtual surround-right feed history (heap).
+    int spatialPos;             ///< Shared write cursor in [0, kSpatialBufSize).
+    int spatialFrontItd;        ///< Interaural delay for the +/-30 deg speakers, samples.
+    int spatialRearItd;         ///< Interaural delay for the +/-110 deg speakers, samples.
+    int spatialTapL[kSpatialTapCount]; ///< Early-reflection tap delays, samples.
+    int spatialTapR[kSpatialTapCount];
+    double spatialFrontLpK;     ///< Head-shadow one-pole for the front far ear (~2.5 kHz).
+    double spatialRearIpsiLpK;  ///< Pinna/back shadow for the rear near ear (~6 kHz).
+    double spatialRearContraLpK;///< Head-shadow for the rear far ear (~1.2 kHz).
+    double spatialFrontLpL, spatialFrontLpR;
+    double spatialRearIpsiL, spatialRearIpsiR;
+    double spatialRearContraL, spatialRearContraR;
+    BiquadCoeffs spatialAmbHpCoeffs; ///< High-pass on the side (ambience) signal.
+    BiquadState spatialAmbHpState;
+
+    /* ---- Volume Leveler (slow RMS AGC) ---- */
+    bool levelerEnabled;
+    float levelerAmount;        ///< Strength [0, 1].
+    float levelerTargetDb;      ///< Target RMS level in dBFS [-30, -10].
+    double levelerMs;           ///< Mean-square detector state.
+    double levelerMsCoeff;      ///< Per-sample detector coefficient (~400 ms).
+    float levelerAttackCoeff;   ///< Per-block coefficient for gain going down (~300 ms).
+    float levelerReleaseCoeff;  ///< Per-block coefficient for gain going up (~2.5 s).
+    float levelerGainDb;        ///< Current applied gain in dB.
+    float levelerGainLin;       ///< Current applied gain, linear.
 
     /** Sample rate of the current audio format in Hz. */
     int sampleRate;

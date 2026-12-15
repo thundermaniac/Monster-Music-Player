@@ -284,6 +284,108 @@ class DspProcessor(
     }
 
     /**
+     * Sums stereo audio to mono when [enabled], so both speakers play the same signal.
+     */
+    fun setMonoOutput(enabled: Boolean) {
+        if (nativeHandle == 0L) return
+        nativeDspSetMonoOutput(nativeHandle, enabled)
+    }
+
+    /**
+     * Turns the output peak limiter on or off. The limiter lets the preamp and EQ boost
+     * the sound without clipping.
+     *
+     * @param enabled   True to run the limiter.
+     * @param ceilingDb Highest allowed output peak in dBFS, clamped to [-12, 0].
+     */
+    fun setLimiter(enabled: Boolean, ceilingDb: Float) {
+        if (nativeHandle == 0L) return
+        nativeDspSetLimiter(nativeHandle, enabled, ceilingDb.coerceIn(-12f, 0f))
+    }
+
+    /**
+     * Copies the signal meters into [out] and resets them. [out] needs at least 5 entries:
+     * peak in, peak before limiter, peak out (linear, 1.0 = 0 dBFS), clipped sample count,
+     * lowest limiter gain (1.0 = no reduction). Returns false when the engine isn't ready.
+     */
+    fun readMeters(out: FloatArray): Boolean {
+        if (nativeHandle == 0L || out.size < 5) return false
+        nativeDspReadMeters(nativeHandle, out)
+        return true
+    }
+
+    /**
+     * Turns headphone crossfeed on or off.
+     *
+     * @param level Strength in [0, 1]; 1 mixes the other channel in at about -6 dB.
+     */
+    fun setCrossfeed(enabled: Boolean, level: Float) {
+        if (nativeHandle == 0L) return
+        nativeDspSetCrossfeed(nativeHandle, enabled, level.coerceIn(0f, 1f))
+    }
+
+    /**
+     * Sets the dither word length: 0 = off, 16 or 24 = add TPDF dither for that bit depth.
+     */
+    fun setDither(bits: Int) {
+        if (nativeHandle == 0L) return
+        nativeDspSetDither(nativeHandle, bits)
+    }
+
+    /**
+     * Bass Enhance: psychoacoustic bass harmonics plus a gentle low shelf.
+     *
+     * @param amount   Strength in [0, 1].
+     * @param cutoffHz Bass isolation cutoff in Hz, clamped to [60, 150].
+     */
+    fun setBassEnhance(enabled: Boolean, amount: Float, cutoffHz: Float) {
+        if (nativeHandle == 0L) return
+        nativeDspSetBassEnhance(nativeHandle, enabled, amount.coerceIn(0f, 1f), cutoffHz.coerceIn(60f, 150f))
+    }
+
+    /**
+     * Loudness compensation (equal-loudness bass and treble shelves).
+     *
+     * @param level Listening level in [0, 100]; lower adds more compensation, 100 adds none.
+     */
+    fun setLoudness(enabled: Boolean, level: Float) {
+        if (nativeHandle == 0L) return
+        nativeDspSetLoudness(nativeHandle, enabled, level.coerceIn(0f, 100f))
+    }
+
+    /**
+     * Clarity: high-band harmonic exciter with a dynamic presence boost.
+     *
+     * @param amount Strength in [0, 1].
+     */
+    fun setClarity(enabled: Boolean, amount: Float) {
+        if (nativeHandle == 0L) return
+        nativeDspSetClarity(nativeHandle, enabled, amount.coerceIn(0f, 1f))
+    }
+
+    /**
+     * Spatial Audio: headphone speaker virtualization (stereo streams only).
+     *
+     * @param amount   Strength in [0, 1].
+     * @param roomSize Room size in [0, 1].
+     */
+    fun setSpatial(enabled: Boolean, amount: Float, roomSize: Float) {
+        if (nativeHandle == 0L) return
+        nativeDspSetSpatial(nativeHandle, enabled, amount.coerceIn(0f, 1f), roomSize.coerceIn(0f, 1f))
+    }
+
+    /**
+     * Volume Leveler: slow RMS automatic gain control.
+     *
+     * @param amount   Strength in [0, 1].
+     * @param targetDb Target RMS level in dBFS, clamped to [-30, -10].
+     */
+    fun setLeveler(enabled: Boolean, amount: Float, targetDb: Float) {
+        if (nativeHandle == 0L) return
+        nativeDspSetLeveler(nativeHandle, enabled, amount.coerceIn(0f, 1f), targetDb.coerceIn(-30f, -10f))
+    }
+
+    /**
      * Returns true when all 10 band gains plus bass and treble gains are all within
      * the flat threshold, i.e., no EQ coloration would be applied regardless of the
      * [eqEnabled] flag. Useful for optimizing UI state display.
@@ -442,6 +544,26 @@ class DspProcessor(
             types: IntArray,
             count: Int
     )
+
+    private external fun nativeDspSetMonoOutput(handle: Long, enabled: Boolean)
+
+    private external fun nativeDspSetLimiter(handle: Long, enabled: Boolean, ceilingDb: Float)
+
+    private external fun nativeDspSetDither(handle: Long, bits: Int)
+
+    private external fun nativeDspSetCrossfeed(handle: Long, enabled: Boolean, level: Float)
+
+    private external fun nativeDspReadMeters(handle: Long, out: FloatArray)
+
+    private external fun nativeDspSetBassEnhance(handle: Long, enabled: Boolean, amount: Float, cutoffHz: Float)
+
+    private external fun nativeDspSetLoudness(handle: Long, enabled: Boolean, level: Float)
+
+    private external fun nativeDspSetClarity(handle: Long, enabled: Boolean, amount: Float)
+
+    private external fun nativeDspSetSpatial(handle: Long, enabled: Boolean, amount: Float, roomSize: Float)
+
+    private external fun nativeDspSetLeveler(handle: Long, enabled: Boolean, amount: Float, targetDb: Float)
 
     /**
      * Frees all resources owned by the native [DspContext]. The bound [FFTContext] is

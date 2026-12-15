@@ -29,11 +29,11 @@ class AudioScanner {
         private val AUDIO_EXTENSIONS = hashSetOf(
                 "mp3", "m4a", "m4b", "aac", "ts", "flac", "mid", "xmf", "mxmf",
                 "rtttl", "rtx", "ota", "imy", "ogg", "opus", "wav", "alac",
-                "aiff", "aif", "aifc", "wma", "ape", "pcm", "webm"
+                "aiff", "aif", "aifc", "wma", "ape", "tak", "pcm", "webm"
         )
 
-        /** Extensions we recognize as M3U playlist files. */
-        private val M3U_EXTENSIONS = hashSetOf("m3u", "m3u8")
+        /** Extensions we recognize as playlist files (M3U, M3U8, PLS and WPL). */
+        private val M3U_EXTENSIONS = hashSetOf("m3u", "m3u8", "pls", "wpl")
 
         /**
          * The columns we ask for when listing SAF directory children.

@@ -40,7 +40,24 @@
         android:clipChildren="false"
         android:clipToPadding="false"
         app:navigationPaddingRequired="true"
-        app:statusPaddingRequired="false">
+        app:statusPaddingRequired="true">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/padding_5"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <app.simple.felicity.decorations.ripple.DynamicRippleImageButton
+                android:id="@+id/back_button"
+                android:layout_width="@dimen/min_touch_target_size"
+                android:layout_height="@dimen/min_touch_target_size"
+                android:contentDescription="@string/close"
+                android:src="@drawable/ic_arrow_back"
+                app:buttonTintType="regular" />
+
+        </LinearLayout>
 
         <app.simple.felicity.decorations.lrc.view.FelicityLrcView
             android:id="@+id/lrc"

@@ -169,6 +169,76 @@ class NativeDspAudioProcessor(
     @Volatile
     private var outputLatencyMs: Int = 0
 
+    /** Headphone crossfeed switch and strength in [0, 1]. */
+    @Volatile
+    private var crossfeedEnabled: Boolean = false
+
+    @Volatile
+    private var crossfeedLevel: Float = 0.6f
+
+    /** When true, stereo audio is summed to mono at the end of the chain. */
+    @Volatile
+    private var monoOutput: Boolean = false
+
+    /** When true, the output peak limiter runs so boosts never clip. */
+    @Volatile
+    private var limiterEnabled: Boolean = false
+
+    /** Limiter ceiling in dBFS. */
+    @Volatile
+    private var limiterCeilingDb: Float = -0.3f
+
+    /**
+     * When true, TPDF dither is added before the audio is converted to 16-bit or 24-bit
+     * integer PCM. It has no effect on float output, which keeps full precision.
+     */
+    @Volatile
+    private var ditherEnabled: Boolean = false
+
+    /** Sound effects (see [setBassEnhance], [setLoudness], [setClarity], [setSpatial], [setLeveler]). */
+    @Volatile
+    private var bassEnhanceEnabled: Boolean = false
+
+    @Volatile
+    private var bassEnhanceAmount: Float = 0.5f
+
+    @Volatile
+    private var bassEnhanceCutoffHz: Float = 100f
+
+    @Volatile
+    private var loudnessEnabled: Boolean = false
+
+    @Volatile
+    private var loudnessLevel: Float = 60f
+
+    @Volatile
+    private var clarityEnabled: Boolean = false
+
+    @Volatile
+    private var clarityAmount: Float = 0.4f
+
+    @Volatile
+    private var spatialEnabled: Boolean = false
+
+    @Volatile
+    private var spatialAmount: Float = 0.5f
+
+    @Volatile
+    private var spatialRoomSize: Float = 0.4f
+
+    @Volatile
+    private var levelerEnabled: Boolean = false
+
+    @Volatile
+    private var levelerAmount: Float = 0.5f
+
+    @Volatile
+    private var levelerTargetDb: Float = -18f
+
+    /** Dither bit depth last sent to the native engine; -1 forces the next call to resend it. */
+    @Volatile
+    private var appliedDitherBits: Int = -1
+
     /**
      * Returns the [AudioProcessor.AudioFormat] that this processor is currently configured for.
      *
@@ -339,6 +409,7 @@ class NativeDspAudioProcessor(
          * the NEON-accelerated native engine. All biquad states, gain coefficients, and
          * intermediate SIMD vectors are 32-bit throughout (see [dsp-engine.cpp]).
          */
+        applyDitherBits(dsp, if (ditherEnabled) ditherBitsFor(encoding) else 0)
         dsp.processAudio(workBuf)
 
         /**
@@ -450,6 +521,10 @@ class NativeDspAudioProcessor(
     fun processInPlace(samples: FloatArray, length: Int) {
         val dsp = dspProcessor ?: return
         val preamp = preampLinearGain
+
+        // Direct outputs (USB DAC, AAudio) take float samples and pick their own word length,
+        // so dither would only add noise here.
+        applyDitherBits(dsp, 0)
 
         if (samples.size == length) {
             if (preamp != 1f) {
@@ -645,6 +720,125 @@ class NativeDspAudioProcessor(
         dspProcessor?.setOutputLatency(outputLatencyMs)
     }
 
+    /**
+     * Turns headphone crossfeed on or off.
+     *
+     * @param level Strength in [0, 1].
+     */
+    fun setCrossfeed(enabled: Boolean, level: Float = crossfeedLevel) {
+        crossfeedEnabled = enabled
+        crossfeedLevel = level.coerceIn(0f, 1f)
+        dspProcessor?.setCrossfeed(crossfeedEnabled, crossfeedLevel)
+    }
+
+    /**
+     * Reads and resets the engine's signal meters. Returns null when no audio has been
+     * configured yet. See [DspProcessor.readMeters] for the layout.
+     */
+    fun readMeters(): FloatArray? {
+        val dsp = dspProcessor ?: return null
+        val out = FloatArray(5)
+        return if (dsp.readMeters(out)) out else null
+    }
+
+    /** Turns mono output on or off. */
+    fun setMonoOutput(enabled: Boolean) {
+        monoOutput = enabled
+        dspProcessor?.setMonoOutput(enabled)
+    }
+
+    /**
+     * Turns the output peak limiter on or off.
+     *
+     * @param ceilingDb Highest allowed output peak in dBFS, clamped to [-12, 0].
+     */
+    fun setLimiter(enabled: Boolean, ceilingDb: Float = limiterCeilingDb) {
+        limiterEnabled = enabled
+        limiterCeilingDb = ceilingDb.coerceIn(-12f, 0f)
+        dspProcessor?.setLimiter(limiterEnabled, limiterCeilingDb)
+    }
+
+    /**
+     * Bass Enhance: psychoacoustic bass harmonics plus a gentle low shelf.
+     *
+     * @param amount   Strength in [0, 1].
+     * @param cutoffHz Bass isolation cutoff in Hz, [60, 150].
+     */
+    fun setBassEnhance(enabled: Boolean, amount: Float = bassEnhanceAmount, cutoffHz: Float = bassEnhanceCutoffHz) {
+        bassEnhanceEnabled = enabled
+        bassEnhanceAmount = amount.coerceIn(0f, 1f)
+        bassEnhanceCutoffHz = cutoffHz.coerceIn(60f, 150f)
+        dspProcessor?.setBassEnhance(bassEnhanceEnabled, bassEnhanceAmount, bassEnhanceCutoffHz)
+    }
+
+    /**
+     * Loudness compensation.
+     *
+     * @param level Listening level in [0, 100]; lower adds more bass/treble compensation.
+     */
+    fun setLoudness(enabled: Boolean, level: Float = loudnessLevel) {
+        loudnessEnabled = enabled
+        loudnessLevel = level.coerceIn(0f, 100f)
+        dspProcessor?.setLoudness(loudnessEnabled, loudnessLevel)
+    }
+
+    /**
+     * Clarity: high-band exciter with dynamic presence.
+     *
+     * @param amount Strength in [0, 1].
+     */
+    fun setClarity(enabled: Boolean, amount: Float = clarityAmount) {
+        clarityEnabled = enabled
+        clarityAmount = amount.coerceIn(0f, 1f)
+        dspProcessor?.setClarity(clarityEnabled, clarityAmount)
+    }
+
+    /**
+     * Spatial Audio: headphone speaker virtualization (stereo only).
+     *
+     * @param amount   Strength in [0, 1].
+     * @param roomSize Room size in [0, 1].
+     */
+    fun setSpatial(enabled: Boolean, amount: Float = spatialAmount, roomSize: Float = spatialRoomSize) {
+        spatialEnabled = enabled
+        spatialAmount = amount.coerceIn(0f, 1f)
+        spatialRoomSize = roomSize.coerceIn(0f, 1f)
+        dspProcessor?.setSpatial(spatialEnabled, spatialAmount, spatialRoomSize)
+    }
+
+    /**
+     * Volume Leveler: slow RMS automatic gain control.
+     *
+     * @param amount   Strength in [0, 1].
+     * @param targetDb Target RMS level in dBFS, [-30, -10].
+     */
+    fun setLeveler(enabled: Boolean, amount: Float = levelerAmount, targetDb: Float = levelerTargetDb) {
+        levelerEnabled = enabled
+        levelerAmount = amount.coerceIn(0f, 1f)
+        levelerTargetDb = targetDb.coerceIn(-30f, -10f)
+        dspProcessor?.setLeveler(levelerEnabled, levelerAmount, levelerTargetDb)
+    }
+
+    /** Turns dither on or off. The bit depth is picked from the output encoding. */
+    fun setDitherEnabled(enabled: Boolean) {
+        ditherEnabled = enabled
+    }
+
+    /** Sends [bits] to the native engine only when it differs from the last value sent. */
+    private fun applyDitherBits(dsp: DspProcessor, bits: Int) {
+        if (appliedDitherBits != bits) {
+            dsp.setDither(bits)
+            appliedDitherBits = bits
+        }
+    }
+
+    /** Returns the dither word length for a PCM [encoding], or 0 when dither does not apply. */
+    private fun ditherBitsFor(encoding: Int): Int = when (encoding) {
+        C.ENCODING_PCM_16BIT -> 16
+        C.ENCODING_PCM_24BIT -> 24
+        else -> 0
+    }
+
     /** Pushes all stored parameter fields to the native [DspProcessor] after (re)creation. */
     private fun pushAllParameters() {
         val dsp = dspProcessor ?: return
@@ -661,6 +855,15 @@ class NativeDspAudioProcessor(
         dsp.setBalance(pan)
         dsp.setSaturation(saturationDrive)
         dsp.setReverb(reverbMix, reverbDecay, reverbDamp, reverbSize)
+        dsp.setCrossfeed(crossfeedEnabled, crossfeedLevel)
+        dsp.setMonoOutput(monoOutput)
+        dsp.setLimiter(limiterEnabled, limiterCeilingDb)
+        dsp.setBassEnhance(bassEnhanceEnabled, bassEnhanceAmount, bassEnhanceCutoffHz)
+        dsp.setLoudness(loudnessEnabled, loudnessLevel)
+        dsp.setClarity(clarityEnabled, clarityAmount)
+        dsp.setSpatial(spatialEnabled, spatialAmount, spatialRoomSize)
+        dsp.setLeveler(levelerEnabled, levelerAmount, levelerTargetDb)
+        appliedDitherBits = -1
         // Re-apply the output latency so the pre-delay ring buffer is seeded at the correct
         // sample count for the new audio format. Must be last so it uses the final sample rate.
         dsp.setOutputLatency(outputLatencyMs)

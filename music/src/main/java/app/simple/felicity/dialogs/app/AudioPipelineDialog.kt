@@ -1,5 +1,8 @@
 package app.simple.felicity.dialogs.app
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import android.text.SpannableString
 import android.text.Spanned
@@ -8,6 +11,7 @@ import android.util.Log
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.fragment.app.FragmentManager
 import androidx.lifecycle.lifecycleScope
 import app.simple.felicity.R
@@ -44,6 +48,12 @@ import kotlinx.coroutines.launch
 class AudioPipelineDialog : MediaBottomDialogFragment() {
 
     private lateinit var binding: DialogAudioStateSnapshotBinding
+
+    /** Asks for BLUETOOTH_CONNECT so the service can read the active codec (Android 12+). */
+    private val bluetoothPermissionLauncher = registerForActivityResult(
+            ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) AudioPipelineManager.requestRefresh()
+    }
 
     companion object {
         private const val TAG = "AudioPipelineDialog"
@@ -253,6 +263,34 @@ class AudioPipelineDialog : MediaBottomDialogFragment() {
         b.valueDeviceSampleRate.text = createSpannedString(
                 getString(R.string.sample_rate),
                 if (snapshot.deviceSampleRate > 0) getString(R.string.format_hz, snapshot.deviceSampleRate) else "—")
+
+        // Output connection — Bluetooth codec when readable. On Android 12+ reading it needs
+        // BLUETOOTH_CONNECT, so offer a tap-to-grant hint while it is missing.
+        val needsBluetoothPermission = snapshot.outputConnection.startsWith("Bluetooth")
+                && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+                && requireContext().checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED
+        val connection = snapshot.outputConnection.ifBlank { "—" }
+        b.valueOutputConnection.text = createSpannedString(
+                getString(R.string.output_connection),
+                if (needsBluetoothPermission) {
+                    "$connection (${getString(R.string.bluetooth_codec_permission_hint)})"
+                } else {
+                    connection
+                })
+        if (needsBluetoothPermission) {
+            b.valueOutputConnection.setOnClickListener {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    bluetoothPermissionLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT)
+                }
+            }
+        } else {
+            b.valueOutputConnection.setOnClickListener(null)
+        }
+
+        // Measured levels from the native DSP since the last refresh (peak, headroom, clipping).
+        b.valueSignalLevels.text = createSpannedString(
+                getString(R.string.signal_levels),
+                snapshot.signalMeters.ifBlank { "—" })
     }
 
     /**

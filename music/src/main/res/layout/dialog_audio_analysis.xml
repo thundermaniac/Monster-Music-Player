@@ -1,0 +1,103 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:padding="@dimen/padding_15"
+    android:layout_gravity="bottom">
+
+    <app.simple.felicity.decorations.corners.DynamicCornerLinearLayout
+        android:layout_width="match_parent"
+        android:orientation="vertical"
+        android:padding="@dimen/padding_15"
+        android:layout_height="560dp">
+
+        <app.simple.felicity.decorations.typeface.TypeFaceTextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:textSize="@dimen/text_size_18"
+            android:text="@string/audio_analysis"
+            android:layout_gravity="center_vertical"
+            app:appFontStyle="bold"
+            app:textColorStyle="heading" />
+
+        <app.simple.felicity.decorations.typeface.TypeFaceTextView
+            android:id="@+id/title"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:textSize="@dimen/text_size_12"
+            android:singleLine="true"
+            android:ellipsize="end"
+            app:appFontStyle="medium"
+            app:textColorStyle="tertiary" />
+
+        <app.simple.felicity.decorations.theme.ThemeDivider
+            android:layout_width="match_parent"
+            android:layout_marginVertical="@dimen/padding_5"
+            android:layout_height="1px" />
+
+        <!-- Shown while the file is being decoded -->
+        <LinearLayout
+            android:id="@+id/progress_container"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:gravity="center"
+            android:orientation="vertical">
+
+            <app.simple.felicity.decorations.views.Loader
+                android:id="@+id/loader"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content" />
+
+            <app.simple.felicity.decorations.typeface.TypeFaceTextView
+                android:id="@+id/progress_text"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/padding_10"
+                android:gravity="center"
+                android:textSize="@dimen/text_size_14"
+                app:appFontStyle="medium"
+                app:textColorStyle="secondary" />
+
+        </LinearLayout>
+
+        <!-- Shown once the analysis is complete -->
+        <LinearLayout
+            android:id="@+id/result_container"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:orientation="vertical"
+            android:visibility="gone">
+
+            <app.simple.felicity.decorations.typeface.TypeFaceTextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:paddingHorizontal="@dimen/padding_10"
+                android:paddingTop="@dimen/padding_5"
+                android:text="@string/analysis_spectrum"
+                android:textSize="@dimen/text_size_12"
+                app:appFontStyle="medium"
+                app:textColorStyle="tertiary" />
+
+            <app.simple.felicity.decorations.views.SpectrumGraphView
+                android:id="@+id/spectrum"
+                android:layout_width="match_parent"
+                android:layout_height="140dp"
+                android:padding="@dimen/padding_10" />
+
+            <app.simple.felicity.decorations.overscroll.CustomVerticalRecyclerView
+                android:id="@+id/recycler_view"
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_weight="1"
+                app:isFadingEdgeRequired="true"
+                app:navigationPaddingRequired="false"
+                app:statusPaddingRequired="false" />
+
+        </LinearLayout>
+
+    </app.simple.felicity.decorations.corners.DynamicCornerLinearLayout>
+
+</FrameLayout>

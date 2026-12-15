@@ -12,6 +12,7 @@ import app.simple.felicity.engine.processors.VisualizerProcessor
 import app.simple.felicity.preferences.AudioPreferences
 import app.simple.felicity.preferences.EqualizerPreferences
 import app.simple.felicity.preferences.VisualizerPreferences
+import app.simple.felicity.shared.models.GraphicEqLayout
 import app.simple.felicity.shared.models.ParsedBand
 
 /**
@@ -211,6 +212,18 @@ class AudioProcessorManager {
         nativeDspProcessor.setReverb(mix, decay, damp, size)
     }
 
+    /** Applies the saved mono, limiter and dither settings to [nativeDspProcessor]. */
+    fun applyOutputStages() {
+        nativeDspProcessor.setCrossfeed(AudioPreferences.isCrossfeedEnabled())
+        nativeDspProcessor.setMonoOutput(AudioPreferences.isMonoOutputEnabled())
+        nativeDspProcessor.setLimiter(AudioPreferences.isOutputLimiterEnabled())
+        // Night mode runs after the native DSP and re-quantizes the audio, which would throw
+        // the dither away, so dither only runs while night mode is off.
+        nativeDspProcessor.setDitherEnabled(
+                AudioPreferences.isDitherEnabled() && !EqualizerPreferences.isNightModeEnabled()
+        )
+    }
+
 
 
     /**
@@ -272,11 +285,20 @@ class AudioProcessorManager {
             nativeDspProcessor.setBassDb(EqualizerPreferences.getBassDb())
             nativeDspProcessor.setTrebleDb(EqualizerPreferences.getTrebleDb())
         } else {
-            nativeDspProcessor.setEqBands(
-                    EqualizerPreferences.getAllBandGains(),
-                    EqualizerPreferences.getBassDb(),
-                    EqualizerPreferences.getTrebleDb()
-            )
+            val bandCount = EqualizerPreferences.getGraphicBandCount()
+            if (bandCount == GraphicEqLayout.BANDS_10) {
+                nativeDspProcessor.setEqBands(
+                        EqualizerPreferences.getAllBandGains(),
+                        EqualizerPreferences.getBassDb(),
+                        EqualizerPreferences.getTrebleDb()
+                )
+            } else {
+                // Layouts other than 10 bands run as peaking filters at fixed frequencies.
+                applyPeqState(GraphicEqLayout.toPeakingBands(
+                        bandCount, EqualizerPreferences.getGraphicBandGains(bandCount)))
+                nativeDspProcessor.setBassDb(EqualizerPreferences.getBassDb())
+                nativeDspProcessor.setTrebleDb(EqualizerPreferences.getTrebleDb())
+            }
         }
         nativeDspProcessor.setPreamp(EqualizerPreferences.getPreampDb())
         nativeDspProcessor.eqEnabled = EqualizerPreferences.isEqEnabled()
@@ -305,7 +327,9 @@ class AudioProcessorManager {
      *
      * @param bands The PEQ band configuration to apply.
      */
-    fun applyPeqState(bands: List<ParsedBand>) {
+    fun applyPeqState(allBands: List<ParsedBand>) {
+        // Disabled bands are skipped; see EqualizerManager.bandsForEngine.
+        val bands = EqualizerManager.bandsForEngine(allBands)
         if (bands.isEmpty()) return
         val gains = FloatArray(bands.size) { bands[it].gain }
         val qValues = FloatArray(bands.size) { bands[it].q }
@@ -325,15 +349,7 @@ class AudioProcessorManager {
      * @return A list of (gainDb, qFactor, freqHz) triples, possibly empty.
      */
     private fun parsePeqBandsRaw(raw: String): List<ParsedBand> {
-        return raw.split("|").mapNotNull { segment ->
-            val parts = segment.split(":")
-            if (parts.size < 3) return@mapNotNull null
-            val gain = parts[0].toFloatOrNull() ?: return@mapNotNull null
-            val q = parts[1].toFloatOrNull() ?: return@mapNotNull null
-            val freq = parts[2].toFloatOrNull() ?: return@mapNotNull null
-            val color = parts.getOrNull(3)?.toIntOrNull() ?: 0
-            val type = parts.getOrNull(4)?.toIntOrNull() ?: 0
-            ParsedBand(gain, q, freq, color, type)
-        }
+        // Shared parser so the optional enabled field is read the same way everywhere.
+        return EqualizerManager.parsePeqBands(raw)
     }
 }

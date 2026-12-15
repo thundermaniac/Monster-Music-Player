@@ -774,6 +774,7 @@ class FelicityKnobView @JvmOverloads constructor(
     private fun handleTouch(event: MotionEvent): Boolean {
         when (event.action) {
             MotionEvent.ACTION_DOWN -> {
+                parent?.requestDisallowInterceptTouchEvent(true)
                 rotationAnimator?.cancel()
                 rotationAnimator = null
                 knobDrawable.onPressedStateChanged(true, 300)
@@ -846,6 +847,7 @@ class FelicityKnobView @JvmOverloads constructor(
                     }
                 }
                 listener?.onUserInteractionEnd(finalValue)
+                parent?.requestDisallowInterceptTouchEvent(false)
                 return true
             }
         }

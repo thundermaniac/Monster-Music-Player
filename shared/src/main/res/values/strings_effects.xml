@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="sound_effects">Sound Effects</string>
+    <string name="sound_effects_summary">Spatial audio, deep bass, clarity and loudness processing built into the player</string>
+
+    <string name="spatial_audio">Spatial Audio</string>
+    <string name="spatial_audio_summary">Moves the sound out of your head with virtual front and surround speakers. Works best on headphones with stereo audio.</string>
+    <string name="spatial_amount">Spatial amount</string>
+    <string name="spatial_room_size">Room size</string>
+
+    <string name="bass_enhance">Bass Enhance</string>
+    <string name="bass_enhance_summary">Adds deep, punchy bass that even small speakers and earbuds can reproduce</string>
+    <string name="bass_enhance_amount">Bass amount</string>
+    <string name="bass_enhance_cutoff">Bass cutoff</string>
+
+    <string name="clarity">Clarity</string>
+    <string name="clarity_summary">Brings out detail, air and vocal presence without making the sound harsh</string>
+    <string name="clarity_amount">Clarity amount</string>
+
+    <string name="loudness_compensation">Loudness</string>
+    <string name="loudness_compensation_summary">Restores bass and treble that your ears lose when listening at low volume</string>
+    <string name="loudness_listening_level">Listening level</string>
+    <string name="loudness_listening_level_summary">Set lower if you usually listen quietly. Lower values add more compensation.</string>
+
+    <string name="volume_leveler">Volume Leveler</string>
+    <string name="volume_leveler_summary">Evens out loudness between songs and between quiet and loud passages</string>
+    <string name="volume_leveler_amount">Leveling amount</string>
+    <string name="volume_leveler_target">Target level</string>
+
+    <string name="effects_limiter_hint">Effects can raise the level. Turn on the output limiter to prevent clipping.</string>
+</resources>

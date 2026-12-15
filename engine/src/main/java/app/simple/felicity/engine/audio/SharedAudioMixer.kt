@@ -687,7 +687,10 @@ class SharedAudioMixer(
 
             if (srcRate != dstRate) {
                 resampler?.release()
-                resampler = NativeResampler(srcRate, dstRate, dstChannels, 32)
+                resampler = NativeResampler(
+                        srcRate, dstRate, dstChannels,
+                        AudioPreferences.getResamplerQuality(),
+                        AudioPreferences.getResamplerCutoff())
             } else {
                 resampler?.release()
                 resampler = null

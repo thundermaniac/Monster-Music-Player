@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Graphic EQ band layouts -->
+    <string name="eq_graphic_band_count">Graphic EQ bands</string>
+    <string name="eq_graphic_band_count_summary">Number of sliders in the graphic equalizer. Each layout keeps its own settings, and 10-band presets are adapted to the other layouts.</string>
+    <string name="eq_bands_count">%1$d bands</string>
+
+    <!-- Parametric band editor -->
+    <string name="eq_band_enabled">Band enabled</string>
+    <string name="eq_filter_type">Filter type</string>
+    <string name="eq_filter_peak">Peak</string>
+    <string name="eq_filter_low_shelf">Low shelf</string>
+    <string name="eq_filter_high_shelf">High shelf</string>
+    <string name="eq_filter_low_pass">Low pass</string>
+    <string name="eq_filter_high_pass">High pass</string>
+    <string name="eq_filter_band_pass">Band pass</string>
+    <string name="eq_filter_notch">Notch</string>
+    <string name="eq_channel">Channel</string>
+    <string name="eq_channel_both">Both</string>
+    <string name="eq_channel_left">Left</string>
+    <string name="eq_channel_right">Right</string>
+</resources>

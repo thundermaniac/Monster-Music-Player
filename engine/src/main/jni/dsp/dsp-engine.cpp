@@ -19,7 +19,7 @@
  *   - Reverb is placed AFTER all tone-shaping stages so it adds pure spatial depth without
  *     interacting with the equalization or saturation character.
  *
- * ARM NEON SIMD acceleration is used for the biquad EQ, stereo widening, balance, and
+ * EQ filters run in 64-bit double precision (float64x2_t NEON on arm64). ARM NEON SIMD acceleration is used for the biquad EQ, stereo widening, balance, and
  * saturation stages. The reverb hot path uses a scalar loop because the feedback-dependent
  * data hazards in ring-buffer processing prevent effective SIMD vectorization.
  *
@@ -98,12 +98,12 @@ static BiquadCoeffs computePeakingEq(float f0, float gainDb, int sampleHz) {
     if (fabsf(gainDb) < kDspFlatThresholdDb) {
         return identityBiquad();
     }
-    const float A = powf(10.f, gainDb / 40.f);
-    const float omega = 2.f * static_cast<float>(M_PI) * f0 / static_cast<float>(sampleHz);
-    const float sinOmega = sinf(omega);
-    const float cosOmega = cosf(omega);
-    const float alpha = sinOmega / (2.f * kDspBandQ);
-    const float a0_inv = 1.f / (1.f + alpha / A);
+    const double A = pow(10.0, static_cast<double>(gainDb) / 40.0);
+    const double omega = 2.f * M_PI * f0 / static_cast<double>(sampleHz);
+    const double sinOmega = sin(omega);
+    const double cosOmega = cos(omega);
+    const double alpha = sinOmega / (2.f * kDspBandQ);
+    const double a0_inv = 1.f / (1.f + alpha / A);
 
     BiquadCoeffs c;
     c.b0 = (1.f + alpha * A) * a0_inv;
@@ -127,7 +127,8 @@ static BiquadCoeffs computePeakingEq(float f0, float gainDb, int sampleHz) {
  */
 static BiquadCoeffs
 computePeakingEqWithQ(float f0, float gainDb, float q, int sampleHz, int filterType) {
-    if (fabsf(gainDb) < kDspFlatThresholdDb) {
+    const bool gainless = filterType >= kPeqTypeLowPass && filterType <= kPeqTypeNotch;
+    if (!gainless && fabsf(gainDb) < kDspFlatThresholdDb) {
         return identityBiquad();
     }
 
@@ -135,19 +136,58 @@ computePeakingEqWithQ(float f0, float gainDb, float q, int sampleHz, int filterT
     const float maxFreq = static_cast<float>(sampleHz) * 0.49f;
     f0 = (f0 > maxFreq) ? maxFreq : ((f0 < 1.0f) ? 1.0f : f0);
 
+    if (gainless) {
+        /*
+         * RBJ cookbook low-pass, high-pass, band-pass (0 dB peak) and notch. These shape the
+         * response by frequency and Q only; the band's gain is ignored.
+         */
+        const double omega = 2.0 * M_PI * f0 / static_cast<double>(sampleHz);
+        const double cosOmega = cos(omega);
+        const double safeQ = (q < 0.01f) ? 0.01 : static_cast<double>(q);
+        const double alpha = sin(omega) / (2.0 * safeQ);
+        const double a0_inv = 1.0 / (1.0 + alpha);
+
+        BiquadCoeffs c;
+        switch (filterType) {
+            case kPeqTypeLowPass:
+                c.b0 = (1.0 - cosOmega) * 0.5 * a0_inv;
+                c.b1 = (1.0 - cosOmega) * a0_inv;
+                c.b2 = c.b0;
+                break;
+            case kPeqTypeHighPass:
+                c.b0 = (1.0 + cosOmega) * 0.5 * a0_inv;
+                c.b1 = -(1.0 + cosOmega) * a0_inv;
+                c.b2 = c.b0;
+                break;
+            case kPeqTypeBandPass:
+                c.b0 = alpha * a0_inv;
+                c.b1 = 0.0;
+                c.b2 = -alpha * a0_inv;
+                break;
+            default: // kPeqTypeNotch
+                c.b0 = a0_inv;
+                c.b1 = -2.0 * cosOmega * a0_inv;
+                c.b2 = a0_inv;
+                break;
+        }
+        c.a1 = -2.0 * cosOmega * a0_inv;
+        c.a2 = (1.0 - alpha) * a0_inv;
+        return c;
+    }
+
     if (filterType == 1) { // Low Shelf
         // RBJ Low Shelf (using Q to adjust slope S, S=1 is Q=1/sqrt(2))
         // AutoEQ maps Q to S differently, but reusing computeLowShelf with S=1 is a good fallback,
         // or we can compute it properly. Let's compute it with Q here.
-        const float A = powf(10.f, gainDb / 40.f);
-        const float omega = 2.f * static_cast<float>(M_PI) * f0 / static_cast<float>(sampleHz);
-        const float cosOmega = cosf(omega);
-        const float sinOmega = sinf(omega);
-        const float safeQ = (q < 0.01f) ? 0.01f : q;
-        const float alpha = sinOmega / (2.f * safeQ);
+        const double A = pow(10.0, static_cast<double>(gainDb) / 40.0);
+        const double omega = 2.f * M_PI * f0 / static_cast<double>(sampleHz);
+        const double cosOmega = cos(omega);
+        const double sinOmega = sin(omega);
+        const double safeQ = (q < 0.01f) ? 0.01f : q;
+        const double alpha = sinOmega / (2.f * safeQ);
 
-        const float twoSqrtAAlpha = 2.f * sqrtf(A) * alpha;
-        const float a0_inv = 1.f / ((A + 1.f) + (A - 1.f) * cosOmega + twoSqrtAAlpha);
+        const double twoSqrtAAlpha = 2.f * sqrt(A) * alpha;
+        const double a0_inv = 1.f / ((A + 1.f) + (A - 1.f) * cosOmega + twoSqrtAAlpha);
 
         BiquadCoeffs c;
         c.b0 = A * ((A + 1.f) - (A - 1.f) * cosOmega + twoSqrtAAlpha) * a0_inv;
@@ -157,15 +197,15 @@ computePeakingEqWithQ(float f0, float gainDb, float q, int sampleHz, int filterT
         c.a2 = ((A + 1.f) + (A - 1.f) * cosOmega - twoSqrtAAlpha) * a0_inv;
         return c;
     } else if (filterType == 2) { // High Shelf
-        const float A = powf(10.f, gainDb / 40.f);
-        const float omega = 2.f * static_cast<float>(M_PI) * f0 / static_cast<float>(sampleHz);
-        const float cosOmega = cosf(omega);
-        const float sinOmega = sinf(omega);
-        const float safeQ = (q < 0.01f) ? 0.01f : q;
-        const float alpha = sinOmega / (2.f * safeQ);
+        const double A = pow(10.0, static_cast<double>(gainDb) / 40.0);
+        const double omega = 2.f * M_PI * f0 / static_cast<double>(sampleHz);
+        const double cosOmega = cos(omega);
+        const double sinOmega = sin(omega);
+        const double safeQ = (q < 0.01f) ? 0.01f : q;
+        const double alpha = sinOmega / (2.f * safeQ);
 
-        const float twoSqrtAAlpha = 2.f * sqrtf(A) * alpha;
-        const float a0_inv = 1.f / ((A + 1.f) - (A - 1.f) * cosOmega + twoSqrtAAlpha);
+        const double twoSqrtAAlpha = 2.f * sqrt(A) * alpha;
+        const double a0_inv = 1.f / ((A + 1.f) - (A - 1.f) * cosOmega + twoSqrtAAlpha);
 
         BiquadCoeffs c;
         c.b0 = A * ((A + 1.f) + (A - 1.f) * cosOmega + twoSqrtAAlpha) * a0_inv;
@@ -177,13 +217,13 @@ computePeakingEqWithQ(float f0, float gainDb, float q, int sampleHz, int filterT
     }
 
     // Default: Peaking (filterType == 0)
-    const float safeQ = (q < 0.01f) ? 0.01f : q;
-    const float A = powf(10.f, gainDb / 40.f);
-    const float omega = 2.f * static_cast<float>(M_PI) * f0 / static_cast<float>(sampleHz);
-    const float sinOmega = sinf(omega);
-    const float cosOmega = cosf(omega);
-    const float alpha = sinOmega / (2.f * safeQ);
-    const float a0_inv = 1.f / (1.f + alpha / A);
+    const double safeQ = (q < 0.01f) ? 0.01f : q;
+    const double A = pow(10.0, static_cast<double>(gainDb) / 40.0);
+    const double omega = 2.f * M_PI * f0 / static_cast<double>(sampleHz);
+    const double sinOmega = sin(omega);
+    const double cosOmega = cos(omega);
+    const double alpha = sinOmega / (2.f * safeQ);
+    const double a0_inv = 1.f / (1.f + alpha / A);
 
     BiquadCoeffs c;
     c.b0 = (1.f + alpha * A) * a0_inv;
@@ -206,20 +246,20 @@ static BiquadCoeffs computeLowShelf(float f0, float gainDb, int sampleHz) {
     if (fabsf(gainDb) < kDspFlatThresholdDb) {
         return identityBiquad();
     }
-    const float A = powf(10.f, gainDb / 40.f);
-    const float omega = 2.f * static_cast<float>(M_PI) * f0 / static_cast<float>(sampleHz);
-    const float cosOmega = cosf(omega);
-    const float sinOmega = sinf(omega);
-    const float sqrtA = sqrtf(A);
-    const float alpha = sinOmega * 0.5f * sqrtf((A + 1.f / A) * (1.f - 1.f) + 2.f);
+    const double A = pow(10.0, static_cast<double>(gainDb) / 40.0);
+    const double omega = 2.f * M_PI * f0 / static_cast<double>(sampleHz);
+    const double cosOmega = cos(omega);
+    const double sinOmega = sin(omega);
+    const double sqrtA = sqrt(A);
+    const double alpha = sinOmega * 0.5f * sqrt((A + 1.f / A) * (1.f - 1.f) + 2.f);
 
     /**
      * RBJ low-shelf (S = 1): alpha simplifies to sin(w0) / sqrt(2), matching
      * the BassProcessor Kotlin implementation.
      */
-    const float alphaS = sinOmega / sqrtf(2.f);
-    const float twoSqrtA = 2.f * sqrtA * alphaS;
-    const float a0_inv = 1.f / ((A + 1.f) + (A - 1.f) * cosOmega + twoSqrtA);
+    const double alphaS = sinOmega / sqrt(2.f);
+    const double twoSqrtA = 2.f * sqrtA * alphaS;
+    const double a0_inv = 1.f / ((A + 1.f) + (A - 1.f) * cosOmega + twoSqrtA);
 
     (void) alpha; // unused — kept for formula clarity
 
@@ -244,14 +284,14 @@ static BiquadCoeffs computeHighShelf(float f0, float gainDb, int sampleHz) {
     if (fabsf(gainDb) < kDspFlatThresholdDb) {
         return identityBiquad();
     }
-    const float A = powf(10.f, gainDb / 40.f);
-    const float omega = 2.f * static_cast<float>(M_PI) * f0 / static_cast<float>(sampleHz);
-    const float cosOmega = cosf(omega);
-    const float sqrtA = sqrtf(A);
-    const float sinOmega = sinf(omega);
-    const float alphaS = sinOmega / sqrtf(2.f);
-    const float twoSqrtA = 2.f * sqrtA * alphaS;
-    const float a0_inv = 1.f / ((A + 1.f) - (A - 1.f) * cosOmega + twoSqrtA);
+    const double A = pow(10.0, static_cast<double>(gainDb) / 40.0);
+    const double omega = 2.f * M_PI * f0 / static_cast<double>(sampleHz);
+    const double cosOmega = cos(omega);
+    const double sqrtA = sqrt(A);
+    const double sinOmega = sin(omega);
+    const double alphaS = sinOmega / sqrt(2.f);
+    const double twoSqrtA = 2.f * sqrtA * alphaS;
+    const double a0_inv = 1.f / ((A + 1.f) - (A - 1.f) * cosOmega + twoSqrtA);
 
     BiquadCoeffs c;
     c.b0 = A * ((A + 1.f) + (A - 1.f) * cosOmega + twoSqrtA) * a0_inv;
@@ -270,7 +310,7 @@ static BiquadCoeffs computeHighShelf(float f0, float gainDb, int sampleHz) {
  */
 static void clearAllBiquadState(DspContext *ctx) {
     for (int ch = 0; ch < kDspMaxChannels; ++ch) {
-        for (int b = 0; b < kDspEqBandCount; ++b) {
+        for (int b = 0; b < kDspMaxEqBands; ++b) {
             ctx->eqState[ch][b] = BiquadState{};
         }
         ctx->bassState[ch] = BiquadState{};
@@ -291,26 +331,26 @@ static void clearAllBiquadState(DspContext *ctx) {
  * @param state Filter state {w1, w2}, updated in-place.
  * @return Filtered output sample.
  */
-static inline float applyBiquadScalar(float x, const BiquadCoeffs &c, BiquadState &state) {
-    const float y = c.b0 * x + state.w1;
+static inline float applyBiquadScalar(float xf, const BiquadCoeffs &c, BiquadState &state) {
+    const double x = static_cast<double>(xf);
+    const double y = c.b0 * x + state.w1;
     state.w1 = c.b1 * x - c.a1 * y + state.w2;
     state.w2 = c.b2 * x - c.a2 * y;
-    return y;
+    return static_cast<float>(y);
 }
 
 /**
  * Applies a biquad filter to a stereo interleaved buffer using ARM NEON intrinsics.
  *
- * The buffer layout is [L0, R0, L1, R1, ...]. A [float32x2_t] vector holds {L_i, R_i}
+ * The buffer layout is [L0, R0, L1, R1, ...]. On arm64 a [float64x2_t] vector holds {L_i, R_i}
  * for one stereo frame, allowing the left and right channels to be processed in parallel
  * by a single NEON instruction — two independent biquad instances sharing the same
  * coefficient set but maintaining separate per-channel state in {stL, stR}.
  *
- * The outer loop is unrolled to consume two consecutive stereo frames per iteration,
- * yielding 4 samples per iteration and matching the "4-sample concurrency" design target.
- * State is stored back to [stL] and [stR] after all frames are processed.
+ * Filter math and state are 64-bit double; samples are widened from float on load and
+ * narrowed back on store. State is stored back to [stL] and [stR] after all frames.
  *
- * A scalar fallback path is compiled for non-NEON targets (x86 emulator builds).
+ * A scalar 64-bit fallback path is compiled for non-arm64 targets (x86_64 emulator builds).
  *
  * @param buf       Pointer to the start of the interleaved stereo PCM buffer.
  * @param numFrames Total number of stereo frames (total samples / 2).
@@ -321,62 +361,37 @@ static inline float applyBiquadScalar(float x, const BiquadCoeffs &c, BiquadStat
 static void applyBiquadStereo(float *__restrict buf, int numFrames,
                               const BiquadCoeffs &c,
                               BiquadState &stL, BiquadState &stR) {
-#if DSP_NEON_ENABLED
+#if defined(__aarch64__)
     /**
-     * Pack {w1_L, w1_R} and {w2_L, w2_R} into 64-bit NEON registers so that every
-     * multiply-accumulate operates on both channels simultaneously.
+     * 64-bit path: a float64x2_t register holds {L, R} for one frame, so both channels run
+     * through the double-precision biquad with one instruction each. Samples are widened
+     * from float on load and narrowed back on store; everything in between is 64-bit.
      */
-    float32x2_t vW1    = {stL.w1, stR.w1};
-    float32x2_t vW2    = {stL.w2, stR.w2};
-    const float32x2_t vB0 = vdup_n_f32(c.b0);
-    const float32x2_t vB1 = vdup_n_f32(c.b1);
-    const float32x2_t vB2 = vdup_n_f32(c.b2);
-    const float32x2_t vA1 = vdup_n_f32(c.a1);
-    const float32x2_t vA2 = vdup_n_f32(c.a2);
+    float64x2_t vW1 = {stL.w1, stR.w1};
+    float64x2_t vW2 = {stL.w2, stR.w2};
+    const float64x2_t vB0 = vdupq_n_f64(c.b0);
+    const float64x2_t vB1 = vdupq_n_f64(c.b1);
+    const float64x2_t vB2 = vdupq_n_f64(c.b2);
+    const float64x2_t vA1 = vdupq_n_f64(c.a1);
+    const float64x2_t vA2 = vdupq_n_f64(c.a2);
 
-    int i = 0;
-
-    /**
-     * Main loop: 2 stereo frames per iteration = 4 samples per outer cycle.
-     * Frame 0 and frame 1 are processed serially (biquad state carries through)
-     * but each individual operation covers both L and R in parallel via NEON.
-     */
-    for (; i <= numFrames - 2; i += 2) {
-        /** Frame 0: load {L_i, R_i} */
-        float32x2_t x0 = vld1_f32(buf + 2 * i);
+    for (int i = 0; i < numFrames; ++i) {
+        const float64x2_t x = vcvt_f64_f32(vld1_f32(buf + 2 * i));
         /** y = b0*x + w1 */
-        float32x2_t y0 = vmla_f32(vW1, vB0, x0);
+        const float64x2_t y = vfmaq_f64(vW1, vB0, x);
         /** w1' = b1*x - a1*y + w2 */
-        float32x2_t nW1 = vmls_f32(vmla_f32(vW2, vB1, x0), vA1, y0);
+        vW1 = vfmsq_f64(vfmaq_f64(vW2, vB1, x), vA1, y);
         /** w2' = b2*x - a2*y */
-        float32x2_t nW2 = vsub_f32(vmul_f32(vB2, x0), vmul_f32(vA2, y0));
-        vst1_f32(buf + 2 * i, y0);
-
-        /** Frame 1: {L_{i+1}, R_{i+1}} — uses state updated from frame 0. */
-        float32x2_t x1 = vld1_f32(buf + 2 * (i + 1));
-        float32x2_t y1 = vmla_f32(nW1, vB0, x1);
-        vW1 = vmls_f32(vmla_f32(nW2, vB1, x1), vA1, y1);
-        vW2 = vsub_f32(vmul_f32(vB2, x1), vmul_f32(vA2, y1));
-        vst1_f32(buf + 2 * (i + 1), y1);
+        vW2 = vsubq_f64(vmulq_f64(vB2, x), vmulq_f64(vA2, y));
+        vst1_f32(buf + 2 * i, vcvt_f32_f64(y));
     }
 
-    /** Handle a trailing odd frame (total frames not divisible by 2). */
-    if (i < numFrames) {
-        float32x2_t x = vld1_f32(buf + 2 * i);
-        float32x2_t y = vmla_f32(vW1, vB0, x);
-        vW1 = vmls_f32(vmla_f32(vW2, vB1, x), vA1, y);
-        vW2 = vsub_f32(vmul_f32(vB2, x), vmul_f32(vA2, y));
-        vst1_f32(buf + 2 * i, y);
-    }
-
-    /** Write back state registers to the DspContext. */
-    stL.w1 = vget_lane_f32(vW1, 0);
-    stR.w1 = vget_lane_f32(vW1, 1);
-    stL.w2 = vget_lane_f32(vW2, 0);
-    stR.w2 = vget_lane_f32(vW2, 1);
-
+    stL.w1 = vgetq_lane_f64(vW1, 0);
+    stR.w1 = vgetq_lane_f64(vW1, 1);
+    stL.w2 = vgetq_lane_f64(vW2, 0);
+    stR.w2 = vgetq_lane_f64(vW2, 1);
 #else
-    /** Scalar fallback for non-NEON targets (e.g., x86 emulator). */
+    /** Scalar 64-bit fallback (x86_64 emulator and any non-arm64 target). */
     for (int i = 0; i < numFrames; ++i) {
         buf[2 * i] = applyBiquadScalar(buf[2 * i], c, stL);
         buf[2 * i + 1] = applyBiquadScalar(buf[2 * i + 1], c, stR);
@@ -894,7 +909,683 @@ static void feedVisualizer(DspContext *ctx, const float *__restrict buf, int num
     }
 }
 
+
+/** Limiter release time in seconds (how fast gain recovers after a peak). */
+static constexpr float kLimiterReleaseSec = 0.08f;
+
+/** Returns true when [c] is (almost) the identity filter, so skipping it changes nothing audible. */
+static inline bool isNearIdentity(const BiquadCoeffs &c) {
+    return fabs(c.b0 - 1.0) < 1e-7 && fabs(c.b1) < 1e-7 && fabs(c.b2) < 1e-7
+           && fabs(c.a1) < 1e-7 && fabs(c.a2) < 1e-7;
+}
+
+/** Recomputes the limiter release coefficient for the current sample rate. */
+static void updateLimiterRelease(DspContext *ctx) {
+    const float sr = ctx->sampleRate > 0 ? static_cast<float>(ctx->sampleRate) : 48000.f;
+    ctx->limiterReleaseCoeff = 1.f - expf(-1.f / (kLimiterReleaseSec * sr));
+}
+
+/** Crossfeed low-pass corner and delay, close to the classic Bauer / Meier designs. */
+static constexpr double kCrossfeedCutoffHz = 700.0;
+static constexpr double kCrossfeedDelaySec = 0.0003;
+
+/** Recomputes crossfeed filter and delay for the current sample rate and clears its state. */
+static void updateCrossfeed(DspContext *ctx) {
+    const double sr = ctx->sampleRate > 0 ? static_cast<double>(ctx->sampleRate) : 48000.0;
+    ctx->crossfeedLpCoeff = 1.0 - exp(-2.0 * M_PI * kCrossfeedCutoffHz / sr);
+    int delay = static_cast<int>(kCrossfeedDelaySec * sr + 0.5);
+    if (delay < 1) delay = 1;
+    if (delay >= kCrossfeedDelaySize) delay = kCrossfeedDelaySize - 1;
+    ctx->crossfeedDelaySamples = delay;
+    ctx->crossfeedLpL = 0.0;
+    ctx->crossfeedLpR = 0.0;
+    memset(ctx->crossfeedDelayL, 0, sizeof(ctx->crossfeedDelayL));
+    memset(ctx->crossfeedDelayR, 0, sizeof(ctx->crossfeedDelayR));
+    ctx->crossfeedDelayPos = 0;
+}
+
+/**
+ * Headphone crossfeed. Each channel gets the other channel low-passed, delayed by about
+ * 0.3 ms and mixed in at [DspContext::crossfeedGain]; the sum is scaled back so overall
+ * loudness stays about the same.
+ */
+static void applyCrossfeed(float *__restrict buf, int numFrames, DspContext *ctx) {
+    const double k = ctx->crossfeedLpCoeff;
+    const float gain = ctx->crossfeedGain;
+    const float norm = ctx->crossfeedNorm;
+    const int delay = ctx->crossfeedDelaySamples;
+    const int mask = kCrossfeedDelaySize - 1;
+    double lpL = ctx->crossfeedLpL;
+    double lpR = ctx->crossfeedLpR;
+    int pos = ctx->crossfeedDelayPos;
+    for (int i = 0; i < numFrames; ++i) {
+        const float l = buf[2 * i];
+        const float r = buf[2 * i + 1];
+        lpL += k * (static_cast<double>(l) - lpL);
+        lpR += k * (static_cast<double>(r) - lpR);
+        ctx->crossfeedDelayL[pos] = static_cast<float>(lpL);
+        ctx->crossfeedDelayR[pos] = static_cast<float>(lpR);
+        const int readPos = (pos - delay) & mask;
+        buf[2 * i] = (l + gain * ctx->crossfeedDelayR[readPos]) * norm;
+        buf[2 * i + 1] = (r + gain * ctx->crossfeedDelayL[readPos]) * norm;
+        pos = (pos + 1) & mask;
+    }
+    ctx->crossfeedLpL = lpL;
+    ctx->crossfeedLpR = lpR;
+    ctx->crossfeedDelayPos = pos;
+}
+
+/** Returns the largest absolute sample value in [buf]. */
+static float peakOf(const float *__restrict buf, int numSamples) {
+    float peak = 0.f;
+    for (int i = 0; i < numSamples; ++i) {
+        const float a = fabsf(buf[i]);
+        if (a > peak) peak = a;
+    }
+    return peak;
+}
+
+/** Counts samples whose magnitude is above full scale (1.0). */
+static int countOverFullScale(const float *__restrict buf, int numSamples) {
+    int n = 0;
+    for (int i = 0; i < numSamples; ++i) {
+        if (fabsf(buf[i]) > 1.0f) ++n;
+    }
+    return n;
+}
+
+/** Sums left and right into both channels: L = R = (L + R) / 2. */
+static void applyMonoMix(float *__restrict buf, int numFrames) {
+    for (int i = 0; i < numFrames; ++i) {
+        const float m = 0.5f * (buf[2 * i] + buf[2 * i + 1]);
+        buf[2 * i] = m;
+        buf[2 * i + 1] = m;
+    }
+}
+
+/**
+ * Peak limiter with instant attack and smooth release. Both channels share one gain so the
+ * stereo image does not shift. A final clamp guarantees no sample ever exceeds the ceiling.
+ */
+static void applyLimiter(float *__restrict buf, int numFrames, int ch, DspContext *ctx) {
+    const float ceiling = ctx->limiterCeiling;
+    const float rel = ctx->limiterReleaseCoeff;
+    float g = ctx->limiterGain;
+    for (int i = 0; i < numFrames; ++i) {
+        float peak = fabsf(buf[i * ch]);
+        if (ch == 2) peak = fmaxf(peak, fabsf(buf[i * ch + 1]));
+        const float target = (peak > ceiling) ? ceiling / peak : 1.f;
+        if (target < g) {
+            g = target;
+        } else {
+            g += (target - g) * rel;
+        }
+        for (int c = 0; c < ch; ++c) {
+            float v = buf[i * ch + c] * g;
+            if (v > ceiling) v = ceiling;
+            else if (v < -ceiling) v = -ceiling;
+            buf[i * ch + c] = v;
+        }
+    }
+    ctx->limiterGain = g;
+}
+
+/** xorshift32: fast, good-enough uniform random numbers for dither noise. */
+static inline unsigned int nextRandom(unsigned int &state) {
+    unsigned int x = state;
+    x ^= x << 13;
+    x ^= x >> 17;
+    x ^= x << 5;
+    state = x;
+    return x;
+}
+
+/**
+ * Adds TPDF (triangular) dither noise of +/-1 LSB at [DspContext::ditherBits]. This turns
+ * the harsh distortion of truncating to 16 or 24 bits into a smooth, very low noise floor,
+ * which matters most for quiet passages and fade-outs.
+ */
+static void applyDither(float *__restrict buf, int numSamples, DspContext *ctx) {
+    const float lsb = 1.f / static_cast<float>(1u << (ctx->ditherBits - 1));
+    const float scale = lsb / 4294967296.f;
+    unsigned int seed = ctx->ditherSeed;
+    for (int i = 0; i < numSamples; ++i) {
+        const float r1 = static_cast<float>(nextRandom(seed));
+        const float r2 = static_cast<float>(nextRandom(seed));
+        buf[i] += (r1 - r2) * scale;
+    }
+    ctx->ditherSeed = seed;
+}
+
+/* ============================================================================================
+ * Sound effects: Bass Enhance, Loudness, Clarity, Spatial Audio and Volume Leveler.
+ *
+ * All five are built from standard, openly documented DSP building blocks (RBJ biquads,
+ * waveshapers, delay taps, one-pole filters and an RMS detector). Each stage is skipped
+ * entirely when it is off and has finished fading out, so they cost nothing by default.
+ * ========================================================================================== */
+
+/** Bass Enhance: harmonic level at full strength, low-shelf boost at full strength, cutoff range. */
+static constexpr float kBassEnhHarmGain = 1.2f;
+static constexpr float kBassEnhShelfMaxDb = 4.0f;
+static constexpr float kBassEnhMinHz = 60.f;
+static constexpr float kBassEnhMaxHz = 150.f;
+static constexpr double kBassEnhEnvReleaseSec = 0.1;
+
+/**
+ * Loudness: shelf corners and the dB of boost added per phon that the listening level sits
+ * below the reference. Values follow the spread of the ISO 226 equal-loudness contours
+ * between roughly 40 and 90 phon (bass needs much more help than treble at low levels).
+ */
+static constexpr float kLoudLowHz = 120.f;
+static constexpr float kLoudHighHz = 9000.f;
+static constexpr float kLoudLowDbPerPhon = 0.22f;
+static constexpr float kLoudHighDbPerPhon = 0.07f;
+
+/** Clarity: band split, exciter drive and mix, dynamic presence limits. */
+static constexpr float kClarityHpHz = 4000.f;
+static constexpr float kClarityHarmHpHz = 5000.f;
+static constexpr float kClarityDrive = 8.f;
+static constexpr float kClarityExciterGain = 0.8f;
+static constexpr float kClarityPresenceMax = 0.7f;
+static constexpr float kClarityBrightRatio = 0.35f;
+static constexpr double kClarityEnvSec = 0.03;
+
+/** Spatial Audio: interaural delays, head-shadow corners, mix gains and reflection taps. */
+static constexpr double kSpatialFrontItdSec = 0.00026;
+static constexpr double kSpatialRearItdSec = 0.00065;
+static constexpr double kSpatialFrontLpHz = 2500.0;
+static constexpr double kSpatialRearIpsiLpHz = 6000.0;
+static constexpr double kSpatialRearContraLpHz = 1200.0;
+static constexpr float kSpatialAmbHpHz = 200.f;
+static constexpr float kSpatialFrontGain = 0.30f;
+static constexpr float kSpatialRearGain = 0.55f;
+static constexpr float kSpatialRearContraGain = 0.6f;
+static constexpr float kSpatialNormFactor = 0.35f;
+static const double kSpatialTapMsL[kSpatialTapCount] = {4.3, 9.7, 15.1, 22.9};
+static const double kSpatialTapMsR[kSpatialTapCount] = {5.9, 11.8, 17.3, 25.4};
+static const float kSpatialTapGain[kSpatialTapCount] = {0.42f, -0.33f, 0.25f, -0.18f};
+
+/** Volume Leveler: control block size, time constants, gain range and silence gate. */
+static constexpr int kLevelerBlock = 32;
+static constexpr double kLevelerRmsSec = 0.4;
+static constexpr double kLevelerAttackSec = 0.3;
+static constexpr double kLevelerReleaseSec = 2.5;
+static constexpr float kLevelerMaxDb = 12.f;
+static constexpr float kLevelerGateDb = -50.f;
+
+/** Strength below which a fading-out effect is treated as fully off. */
+static constexpr float kEffectEpsilon = 0.0005f;
+
+/** Moves active biquad coefficients [a] a fraction of the way toward [t] (click-free changes). */
+static inline void smoothBiquad(BiquadCoeffs &a, const BiquadCoeffs &t) {
+    a.b0 += kCoeffSmoothAlpha * (t.b0 - a.b0);
+    a.b1 += kCoeffSmoothAlpha * (t.b1 - a.b1);
+    a.b2 += kCoeffSmoothAlpha * (t.b2 - a.b2);
+    a.a1 += kCoeffSmoothAlpha * (t.a1 - a.a1);
+    a.a2 += kCoeffSmoothAlpha * (t.a2 - a.a2);
+}
+
+/** Current sample rate, or 48 kHz before the first configure. */
+static inline int effectRate(const DspContext *ctx) {
+    return ctx->sampleRate > 0 ? ctx->sampleRate : 48000;
+}
+
+/** One-pole low-pass coefficient for corner [hz] at sample rate [sr]. */
+static inline double onePoleCoeff(double hz, double sr) {
+    const double fc = (hz > sr * 0.45) ? sr * 0.45 : hz;
+    return 1.0 - exp(-2.0 * M_PI * fc / sr);
+}
+
+/** Recomputes Bass Enhance filter targets from cutoff, strength and the sample rate. */
+static void updateBassEnhance(DspContext *ctx) {
+    const int sr = effectRate(ctx);
+    const float fc = ctx->bassEnhCutoffHz;
+    ctx->bassEnhLpTarget = computePeakingEqWithQ(fc, 0.f, 0.7071f, sr, kPeqTypeLowPass);
+    ctx->bassEnhHpTarget = computePeakingEqWithQ(fc, 0.f, 0.7071f, sr, kPeqTypeHighPass);
+    ctx->bassEnhBpLpTarget = computePeakingEqWithQ(4.f * fc, 0.f, 0.7071f, sr, kPeqTypeLowPass);
+    const float shelfDb = ctx->bassEnhEnabled ? kBassEnhShelfMaxDb * ctx->bassEnhAmount : 0.f;
+    ctx->bassEnhShelfTarget = computeLowShelf(fc, shelfDb, sr);
+    ctx->bassEnhEnvRelease = exp(-1.0 / (kBassEnhEnvReleaseSec * static_cast<double>(sr)));
+}
+
+/** Recomputes the loudness shelf targets from the listening level. Off = identity. */
+static void updateLoudness(DspContext *ctx) {
+    const int sr = effectRate(ctx);
+    /* Phon below the reference level: 0 at level 100, 50 at level 0. */
+    const float deficit = ctx->loudnessEnabled ? 0.5f * (100.f - ctx->loudnessLevel) : 0.f;
+    const float highHz = fminf(kLoudHighHz, 0.45f * static_cast<float>(sr));
+    ctx->loudLowTarget = computeLowShelf(kLoudLowHz, deficit * kLoudLowDbPerPhon, sr);
+    ctx->loudHighTarget = computeHighShelf(highHz, deficit * kLoudHighDbPerPhon, sr);
+}
+
+/** Recomputes Clarity filters and envelope speed for the sample rate. */
+static void updateClarity(DspContext *ctx) {
+    const int sr = effectRate(ctx);
+    ctx->clarityHpCoeffs = computePeakingEqWithQ(kClarityHpHz, 0.f, 0.7071f, sr, kPeqTypeHighPass);
+    ctx->clarityHarmHpCoeffs = computePeakingEqWithQ(kClarityHarmHpHz, 0.f, 0.7071f, sr,
+                                                     kPeqTypeHighPass);
+    ctx->clarityEnvCoeff = static_cast<float>(
+            1.0 - exp(-1.0 / (kClarityEnvSec * static_cast<double>(sr))));
+}
+
+/** Recomputes Spatial Audio delays, reflection taps and filters for the room size and rate. */
+static void updateSpatial(DspContext *ctx) {
+    const double sr = static_cast<double>(effectRate(ctx));
+    int front = static_cast<int>(kSpatialFrontItdSec * sr + 0.5);
+    int rear = static_cast<int>(kSpatialRearItdSec * sr + 0.5);
+    if (front < 1) front = 1;
+    if (rear < 1) rear = 1;
+    ctx->spatialFrontItd = front;
+    ctx->spatialRearItd = rear;
+
+    /* Room size scales every reflection time between 35 % and 100 % of the base values. */
+    const double scale = 0.35 + 0.65 * static_cast<double>(ctx->spatialRoomParam);
+    for (int t = 0; t < kSpatialTapCount; ++t) {
+        int l = static_cast<int>(kSpatialTapMsL[t] * 0.001 * scale * sr + 0.5);
+        int r = static_cast<int>(kSpatialTapMsR[t] * 0.001 * scale * sr + 0.5);
+        l = (l < 1) ? 1 : (l >= kSpatialBufSize ? kSpatialBufSize - 1 : l);
+        r = (r < 1) ? 1 : (r >= kSpatialBufSize ? kSpatialBufSize - 1 : r);
+        ctx->spatialTapL[t] = l;
+        ctx->spatialTapR[t] = r;
+    }
+
+    ctx->spatialFrontLpK = onePoleCoeff(kSpatialFrontLpHz, sr);
+    ctx->spatialRearIpsiLpK = onePoleCoeff(kSpatialRearIpsiLpHz, sr);
+    ctx->spatialRearContraLpK = onePoleCoeff(kSpatialRearContraLpHz, sr);
+    ctx->spatialAmbHpCoeffs = computePeakingEqWithQ(kSpatialAmbHpHz, 0.f, 0.7071f,
+                                                    effectRate(ctx), kPeqTypeHighPass);
+}
+
+/** Recomputes Volume Leveler detector and gain-smoothing speeds for the sample rate. */
+static void updateLeveler(DspContext *ctx) {
+    const double sr = static_cast<double>(effectRate(ctx));
+    ctx->levelerMsCoeff = 1.0 - exp(-1.0 / (kLevelerRmsSec * sr));
+    ctx->levelerAttackCoeff = static_cast<float>(
+            1.0 - exp(-static_cast<double>(kLevelerBlock) / (kLevelerAttackSec * sr)));
+    ctx->levelerReleaseCoeff = static_cast<float>(
+            1.0 - exp(-static_cast<double>(kLevelerBlock) / (kLevelerReleaseSec * sr)));
+}
+
+/** Recomputes every effect's sample-rate dependent values. */
+static void updateAllEffects(DspContext *ctx) {
+    updateBassEnhance(ctx);
+    updateLoudness(ctx);
+    updateClarity(ctx);
+    updateSpatial(ctx);
+    updateLeveler(ctx);
+}
+
+/**
+ * Clears every effect's filter and delay state and snaps smoothed values to their targets.
+ * Only for creation and format changes, never while the user is adjusting a control.
+ */
+static void resetEffectsState(DspContext *ctx) {
+    ctx->bassEnhLpCoeffs = ctx->bassEnhLpTarget;
+    ctx->bassEnhHpCoeffs = ctx->bassEnhHpTarget;
+    ctx->bassEnhBpLpCoeffs = ctx->bassEnhBpLpTarget;
+    ctx->bassEnhShelfCoeffs = ctx->bassEnhShelfTarget;
+    ctx->bassEnhLpState = BiquadState{};
+    ctx->bassEnhHpState = BiquadState{};
+    ctx->bassEnhBpLpState = BiquadState{};
+    ctx->bassEnhEnv = 0.0;
+    ctx->bassEnhAmountCur = ctx->bassEnhEnabled ? ctx->bassEnhAmount : 0.f;
+
+    ctx->loudLowCoeffs = ctx->loudLowTarget;
+    ctx->loudHighCoeffs = ctx->loudHighTarget;
+
+    for (int c = 0; c < kDspMaxChannels; ++c) {
+        ctx->bassEnhShelfState[c] = BiquadState{};
+        ctx->loudLowState[c] = BiquadState{};
+        ctx->loudHighState[c] = BiquadState{};
+        ctx->clarityHpState[c] = BiquadState{};
+        ctx->clarityHarmHpState[c] = BiquadState{};
+    }
+
+    ctx->clarityEnvHi = 0.f;
+    ctx->clarityEnvFull = 0.f;
+    ctx->clarityAmountCur = ctx->clarityEnabled ? ctx->clarityAmount : 0.f;
+
+    if (ctx->spatialBufL) memset(ctx->spatialBufL, 0, kSpatialBufSize * sizeof(float));
+    if (ctx->spatialBufR) memset(ctx->spatialBufR, 0, kSpatialBufSize * sizeof(float));
+    if (ctx->spatialSurL) memset(ctx->spatialSurL, 0, kSpatialBufSize * sizeof(float));
+    if (ctx->spatialSurR) memset(ctx->spatialSurR, 0, kSpatialBufSize * sizeof(float));
+    ctx->spatialPos = 0;
+    ctx->spatialRunning = false;
+    ctx->spatialFrontLpL = ctx->spatialFrontLpR = 0.0;
+    ctx->spatialRearIpsiL = ctx->spatialRearIpsiR = 0.0;
+    ctx->spatialRearContraL = ctx->spatialRearContraR = 0.0;
+    ctx->spatialAmbHpState = BiquadState{};
+    ctx->spatialAmountCur = ctx->spatialEnabled ? ctx->spatialAmount : 0.f;
+
+    ctx->levelerMs = 0.0;
+    ctx->levelerGainDb = 0.f;
+    ctx->levelerGainLin = 1.f;
+}
+
+/**
+ * Bass Enhance (psychoacoustic bass). The bass below the cutoff is isolated with a 2nd-order
+ * low-pass on the mid signal, normalized by its own envelope, and run through Chebyshev
+ * waveshapers T2 and T3, which turn a sine into exactly its 2nd and 3rd harmonic. The result
+ * is scaled back by the envelope, band-limited to cutoff..4x cutoff and mixed into both
+ * channels. Small speakers and earbuds that cannot reproduce the fundamental still let the
+ * ear "hear" it through these harmonics. A gentle low shelf at the cutoff adds real bass too.
+ */
+static void applyBassEnhance(float *__restrict buf, int numFrames, int ch, DspContext *ctx) {
+    if (numFrames <= 0) return;
+    const float target = ctx->bassEnhEnabled ? ctx->bassEnhAmount : 0.f;
+    float amt = ctx->bassEnhAmountCur;
+    const float step = (target - amt) / static_cast<float>(numFrames);
+
+    if (target > kEffectEpsilon || amt > kEffectEpsilon) {
+        const BiquadCoeffs &lpC = ctx->bassEnhLpCoeffs;
+        const BiquadCoeffs &hpC = ctx->bassEnhHpCoeffs;
+        const BiquadCoeffs &bpC = ctx->bassEnhBpLpCoeffs;
+        BiquadState &lpS = ctx->bassEnhLpState;
+        BiquadState &hpS = ctx->bassEnhHpState;
+        BiquadState &bpS = ctx->bassEnhBpLpState;
+        const double rel = ctx->bassEnhEnvRelease;
+        double env = ctx->bassEnhEnv;
+
+        for (int i = 0; i < numFrames; ++i) {
+            amt += step;
+            const float x = (ch == 2) ? 0.5f * (buf[2 * i] + buf[2 * i + 1]) : buf[i];
+            const float lp = applyBiquadScalar(x, lpC, lpS);
+            const double a = fabs(static_cast<double>(lp));
+            env = (a > env) ? a : env * rel;
+
+            double n = (env > 1e-9) ? static_cast<double>(lp) / env : 0.0;
+            n = (n > 1.0) ? 1.0 : ((n < -1.0) ? -1.0 : n);
+            const double n2 = n * n;
+            const double t2 = 2.0 * n2 - 1.0;          // Chebyshev T2: 2nd harmonic
+            const double t3 = (4.0 * n2 - 3.0) * n;    // Chebyshev T3: 3rd harmonic
+            const float gen = static_cast<float>(env * (0.6 * t2 + 0.4 * t3));
+
+            float h = applyBiquadScalar(gen, hpC, hpS);
+            h = applyBiquadScalar(h, bpC, bpS);
+            const float add = amt * kBassEnhHarmGain * h;
+            if (ch == 2) {
+                buf[2 * i] += add;
+                buf[2 * i + 1] += add;
+            } else {
+                buf[i] += add;
+            }
+        }
+        ctx->bassEnhEnv = (env < 1e-20) ? 0.0 : env;
+    }
+    ctx->bassEnhAmountCur = target;
+
+    if (!isNearIdentity(ctx->bassEnhShelfCoeffs)) {
+        if (ch == 2) {
+            applyBiquadStereo(buf, numFrames, ctx->bassEnhShelfCoeffs,
+                              ctx->bassEnhShelfState[0], ctx->bassEnhShelfState[1]);
+        } else {
+            applyBiquadMono(buf, numFrames, ctx->bassEnhShelfCoeffs, ctx->bassEnhShelfState[0]);
+        }
+    }
+}
+
+/** Loudness compensation: equal-loudness bass and treble shelves. Each skipped when flat. */
+static void applyLoudness(float *__restrict buf, int numFrames, int ch, DspContext *ctx) {
+    if (numFrames <= 0) return;
+    if (!isNearIdentity(ctx->loudLowCoeffs)) {
+        if (ch == 2) {
+            applyBiquadStereo(buf, numFrames, ctx->loudLowCoeffs,
+                              ctx->loudLowState[0], ctx->loudLowState[1]);
+        } else {
+            applyBiquadMono(buf, numFrames, ctx->loudLowCoeffs, ctx->loudLowState[0]);
+        }
+    }
+    if (!isNearIdentity(ctx->loudHighCoeffs)) {
+        if (ch == 2) {
+            applyBiquadStereo(buf, numFrames, ctx->loudHighCoeffs,
+                              ctx->loudHighState[0], ctx->loudHighState[1]);
+        } else {
+            applyBiquadMono(buf, numFrames, ctx->loudHighCoeffs, ctx->loudHighState[0]);
+        }
+    }
+}
+
+/**
+ * Generates bounded harmonics from a high-band sample: an even-order part (q^2 / (1 + q^2))
+ * and an odd-order part (q|q| / (1 + |q|)), scaled back by the drive.
+ */
+static inline float clarityExcite(float h) {
+    const float q = kClarityDrive * h;
+    const float aq = fabsf(q);
+    const float even = (q * q) / (1.f + q * q);
+    const float odd = (q * aq) / (1.f + aq);
+    return (0.5f * even + 0.5f * odd) * (1.f / kClarityDrive);
+}
+
+/**
+ * Clarity: high-band harmonic exciter plus a dynamic presence boost. The band above ~4 kHz
+ * is isolated, gently saturated to create new upper harmonics (cleaned by a 5 kHz high-pass),
+ * and mixed back. The presence boost adds more of the high band when the music is dull
+ * (little treble relative to the full signal) and backs off when it is already bright, so
+ * cymbals and sibilants do not get harsh.
+ */
+static void applyClarity(float *__restrict buf, int numFrames, int ch, DspContext *ctx) {
+    if (numFrames <= 0) return;
+    const float target = ctx->clarityEnabled ? ctx->clarityAmount : 0.f;
+    float amt = ctx->clarityAmountCur;
+    const float step = (target - amt) / static_cast<float>(numFrames);
+    const BiquadCoeffs &hpC = ctx->clarityHpCoeffs;
+    const BiquadCoeffs &hhC = ctx->clarityHarmHpCoeffs;
+    const float kEnv = ctx->clarityEnvCoeff;
+    const float invBright = 1.f / kClarityBrightRatio;
+    float envHi = ctx->clarityEnvHi;
+    float envFull = ctx->clarityEnvFull;
+
+    for (int i = 0; i < numFrames; ++i) {
+        amt += step;
+        if (ch == 2) {
+            const float xL = buf[2 * i];
+            const float xR = buf[2 * i + 1];
+            const float hL = applyBiquadScalar(xL, hpC, ctx->clarityHpState[0]);
+            const float hR = applyBiquadScalar(xR, hpC, ctx->clarityHpState[1]);
+            envHi += kEnv * (fmaxf(fabsf(hL), fabsf(hR)) - envHi);
+            envFull += kEnv * (fmaxf(fabsf(xL), fabsf(xR)) - envFull);
+            float dull = 1.f - (envHi / (envFull + 1e-6f)) * invBright;
+            dull = (dull < 0.f) ? 0.f : (dull > 1.f ? 1.f : dull);
+            const float gDyn = amt * kClarityPresenceMax * dull;
+            const float gExc = amt * kClarityExciterGain;
+            const float eL = applyBiquadScalar(clarityExcite(hL), hhC, ctx->clarityHarmHpState[0]);
+            const float eR = applyBiquadScalar(clarityExcite(hR), hhC, ctx->clarityHarmHpState[1]);
+            buf[2 * i] = xL + gDyn * hL + gExc * eL;
+            buf[2 * i + 1] = xR + gDyn * hR + gExc * eR;
+        } else {
+            const float x = buf[i];
+            const float h = applyBiquadScalar(x, hpC, ctx->clarityHpState[0]);
+            envHi += kEnv * (fabsf(h) - envHi);
+            envFull += kEnv * (fabsf(x) - envFull);
+            float dull = 1.f - (envHi / (envFull + 1e-6f)) * invBright;
+            dull = (dull < 0.f) ? 0.f : (dull > 1.f ? 1.f : dull);
+            const float e = applyBiquadScalar(clarityExcite(h), hhC, ctx->clarityHarmHpState[0]);
+            buf[i] = x + amt * kClarityPresenceMax * dull * h + amt * kClarityExciterGain * e;
+        }
+    }
+    /* Flush tiny envelope values so silence never leaves denormals behind. */
+    ctx->clarityEnvHi = (envHi < 1e-20f) ? 0.f : envHi;
+    ctx->clarityEnvFull = (envFull < 1e-20f) ? 0.f : envFull;
+    ctx->clarityAmountCur = target;
+}
+
+/**
+ * Spatial Audio: lightweight speaker virtualization for headphones (stereo only).
+ *
+ * Four virtual speakers are simulated. The front pair at +/-30 deg is the original L/R, and
+ * each also reaches the far ear through a short interaural delay (~0.26 ms) and a head-shadow
+ * low-pass (~2.5 kHz). The surround pair at +/-110 deg is fed by the ambience (the side signal
+ * L-R, high-passed so bass stays centered) plus a few early-reflection taps whose spacing
+ * follows the room size. The surround speakers reach the near ear through a gentle low-pass
+ * (sound from behind is duller) and the far ear through a longer delay (~0.65 ms) and a darker
+ * low-pass (~1.2 kHz). The result moves the image out of the head without any HRTF database.
+ */
+static void applySpatial(float *__restrict buf, int numFrames, DspContext *ctx) {
+    if (numFrames <= 0) return;
+    float *__restrict bL = ctx->spatialBufL;
+    float *__restrict bR = ctx->spatialBufR;
+    float *__restrict sLb = ctx->spatialSurL;
+    float *__restrict sRb = ctx->spatialSurR;
+
+    if (!ctx->spatialRunning) {
+        /* Starting up: drop whatever was left in the history from the last time it ran. */
+        memset(bL, 0, kSpatialBufSize * sizeof(float));
+        memset(bR, 0, kSpatialBufSize * sizeof(float));
+        memset(sLb, 0, kSpatialBufSize * sizeof(float));
+        memset(sRb, 0, kSpatialBufSize * sizeof(float));
+        ctx->spatialPos = 0;
+        ctx->spatialFrontLpL = ctx->spatialFrontLpR = 0.0;
+        ctx->spatialRearIpsiL = ctx->spatialRearIpsiR = 0.0;
+        ctx->spatialRearContraL = ctx->spatialRearContraR = 0.0;
+        ctx->spatialAmbHpState = BiquadState{};
+        ctx->spatialRunning = true;
+    }
+
+    const float target = ctx->spatialEnabled ? ctx->spatialAmount : 0.f;
+    float amt = ctx->spatialAmountCur;
+    const float step = (target - amt) / static_cast<float>(numFrames);
+
+    const int frontItd = ctx->spatialFrontItd;
+    const int rearItd = ctx->spatialRearItd;
+    int tapL[kSpatialTapCount];
+    int tapR[kSpatialTapCount];
+    for (int t = 0; t < kSpatialTapCount; ++t) {
+        tapL[t] = ctx->spatialTapL[t];
+        tapR[t] = ctx->spatialTapR[t];
+    }
+    const double kF = ctx->spatialFrontLpK;
+    const double kRI = ctx->spatialRearIpsiLpK;
+    const double kRC = ctx->spatialRearContraLpK;
+    double fL = ctx->spatialFrontLpL, fR = ctx->spatialFrontLpR;
+    double riL = ctx->spatialRearIpsiL, riR = ctx->spatialRearIpsiR;
+    double rcL = ctx->spatialRearContraL, rcR = ctx->spatialRearContraR;
+    const BiquadCoeffs &ambC = ctx->spatialAmbHpCoeffs;
+    BiquadState &ambS = ctx->spatialAmbHpState;
+    int pos = ctx->spatialPos;
+
+    for (int i = 0; i < numFrames; ++i) {
+        amt += step;
+        const float xL = buf[2 * i];
+        const float xR = buf[2 * i + 1];
+        bL[pos] = xL;
+        bR[pos] = xR;
+
+        /* Ambience: the side signal, high-passed so the bass stays in the middle. */
+        const float amb = applyBiquadScalar(0.5f * (xL - xR), ambC, ambS);
+
+        /* Early reflections taken from each side's own history. */
+        float refL = 0.f, refR = 0.f;
+        for (int t = 0; t < kSpatialTapCount; ++t) {
+            refL += kSpatialTapGain[t] * bL[(pos - tapL[t]) & kSpatialBufMask];
+            refR += kSpatialTapGain[t] * bR[(pos - tapR[t]) & kSpatialBufMask];
+        }
+
+        /* Virtual surround feeds; opposite ambience polarity keeps them decorrelated. */
+        const float sL = amb + refL;
+        const float sR = -amb + refR;
+        sLb[pos] = sL;
+        sRb[pos] = sR;
+
+        const int fp = (pos - frontItd) & kSpatialBufMask;
+        const int rp = (pos - rearItd) & kSpatialBufMask;
+
+        /* Front speakers reaching the far ear: delayed and head-shadowed. */
+        fL += kF * (static_cast<double>(bR[fp]) - fL);
+        fR += kF * (static_cast<double>(bL[fp]) - fR);
+        /* Surround speakers: near ear slightly dull, far ear delayed and much darker. */
+        riL += kRI * (static_cast<double>(sL) - riL);
+        riR += kRI * (static_cast<double>(sR) - riR);
+        rcL += kRC * (static_cast<double>(sRb[rp]) - rcL);
+        rcR += kRC * (static_cast<double>(sLb[rp]) - rcR);
+
+        const float wetL = kSpatialFrontGain * static_cast<float>(fL)
+                           + kSpatialRearGain * static_cast<float>(riL + kSpatialRearContraGain * rcL);
+        const float wetR = kSpatialFrontGain * static_cast<float>(fR)
+                           + kSpatialRearGain * static_cast<float>(riR + kSpatialRearContraGain * rcR);
+        const float norm = 1.f / (1.f + kSpatialNormFactor * amt);
+        buf[2 * i] = (xL + amt * wetL) * norm;
+        buf[2 * i + 1] = (xR + amt * wetR) * norm;
+
+        pos = (pos + 1) & kSpatialBufMask;
+    }
+
+    ctx->spatialFrontLpL = fL;
+    ctx->spatialFrontLpR = fR;
+    ctx->spatialRearIpsiL = riL;
+    ctx->spatialRearIpsiR = riR;
+    ctx->spatialRearContraL = rcL;
+    ctx->spatialRearContraR = rcR;
+    ctx->spatialPos = pos;
+    ctx->spatialAmountCur = target;
+}
+
+/**
+ * Volume Leveler: a slow feed-forward RMS AGC. A ~400 ms mean-square detector measures the
+ * level; every [kLevelerBlock] frames the gain needed to reach the target level is computed
+ * (scaled by strength, limited to +/-12 dB) and the applied gain glides toward it, quickly-ish
+ * when turning down (~300 ms) and slowly when turning up (~2.5 s). Below the silence gate the
+ * gain is held so pauses and fade-outs are not pumped up. Gain is ramped per sample.
+ */
+static void applyLeveler(float *__restrict buf, int numFrames, int ch, DspContext *ctx) {
+    if (numFrames <= 0) return;
+    const bool en = ctx->levelerEnabled;
+    const float amount = ctx->levelerAmount;
+    const float targetDb = ctx->levelerTargetDb;
+    const double msK = ctx->levelerMsCoeff;
+    const float attack = ctx->levelerAttackCoeff;
+    const float release = ctx->levelerReleaseCoeff;
+    double ms = ctx->levelerMs;
+    float gDb = ctx->levelerGainDb;
+    float gLin = ctx->levelerGainLin;
+
+    int i = 0;
+    while (i < numFrames) {
+        const int n = (numFrames - i < kLevelerBlock) ? (numFrames - i) : kLevelerBlock;
+
+        float desired = 0.f;
+        if (en) {
+            const float rmsDb = 10.f * log10f(static_cast<float>(ms) + 1e-12f);
+            if (rmsDb > kLevelerGateDb) {
+                desired = amount * (targetDb - rmsDb);
+                desired = fmaxf(-kLevelerMaxDb, fminf(kLevelerMaxDb, desired));
+            } else {
+                desired = gDb;
+            }
+        }
+        gDb += ((desired < gDb) ? attack : release) * (desired - gDb);
+        const float gNext = powf(10.f, gDb / 20.f);
+        const float gStep = (gNext - gLin) / static_cast<float>(n);
+
+        if (ch == 2) {
+            for (int j = i; j < i + n; ++j) {
+                const float l = buf[2 * j];
+                const float r = buf[2 * j + 1];
+                ms += msK * (0.5 * (static_cast<double>(l) * l + static_cast<double>(r) * r) - ms);
+                gLin += gStep;
+                buf[2 * j] = l * gLin;
+                buf[2 * j + 1] = r * gLin;
+            }
+        } else {
+            for (int j = i; j < i + n; ++j) {
+                const float x = buf[j];
+                ms += msK * (static_cast<double>(x) * x - ms);
+                gLin += gStep;
+                buf[j] = x * gLin;
+            }
+        }
+        gLin = gNext;
+        i += n;
+    }
+
+    ctx->levelerMs = (ms < 1e-30) ? 0.0 : ms;
+    ctx->levelerGainDb = gDb;
+    ctx->levelerGainLin = gLin;
+}
+
 extern "C" {
+
 
 /**
  * Allocates and initializes a [DspContext] bound to the given [FFTContext].
@@ -957,17 +1648,43 @@ Java_app_simple_felicity_engine_processors_DspProcessor_nativeDspCreate(
 
     if (!ctx->vizMono) {
         DSP_LOGE("nativeDspCreate: vizMono allocation failed");
-        delete ctx;
+        free(ctx->bandMagnitudes);
+        free(ctx->vizDelayBuf);
+        free(ctx);
         return 0L;
     }
 
     /** Initialize all EQ bands to flat (identity coefficients). */
-    for (int b = 0; b < kDspEqBandCount; ++b) {
+    for (int b = 0; b < kDspMaxEqBands; ++b) {
         ctx->eqCoeffs[b] = identityBiquad();
         ctx->eqTargetCoeffs[b] = identityBiquad();
     }
     ctx->eqEnabled = true;
     ctx->eqFlat = true;
+    ctx->eqActiveBands = kDspEqBandCount;
+    ctx->eqProcessBands = kDspEqBandCount;
+
+    /** Crossfeed starts off at a moderate level. */
+    ctx->crossfeedEnabled = false;
+    ctx->crossfeedGain = 0.3f;
+    ctx->crossfeedNorm = 1.0f / 1.3f;
+    updateCrossfeed(ctx);
+
+    /** Meters start empty. */
+    ctx->meterPeakIn = 0.f;
+    ctx->meterPeakPreLimit = 0.f;
+    ctx->meterPeakOut = 0.f;
+    ctx->meterClipped = 0.f;
+    ctx->meterLimiterMin = 1.f;
+
+    /** Output stages: mono, limiter and dither all start off. */
+    ctx->monoOutput = false;
+    ctx->limiterEnabled = false;
+    ctx->limiterCeiling = kDspLimiterDefaultCeiling;
+    ctx->limiterGain = 1.0f;
+    updateLimiterRelease(ctx);
+    ctx->ditherBits = 0;
+    ctx->ditherSeed = 0x9E3779B9u;
 
     ctx->bassCoeffs = identityBiquad();
     ctx->bassTargetCoeffs = identityBiquad();
@@ -1010,6 +1727,47 @@ Java_app_simple_felicity_engine_processors_DspProcessor_nativeDspCreate(
     ctx->reverbSizeParam = 0.5f;
     initReverb(ctx);
 
+    /**
+     * Sound effects: all off. calloc leaves BiquadCoeffs at all-zero (b0 = 0, which would
+     * mute), so every coefficient set is explicitly started at identity before the update
+     * helpers compute the real targets.
+     */
+    ctx->bassEnhLpCoeffs = ctx->bassEnhLpTarget = identityBiquad();
+    ctx->bassEnhHpCoeffs = ctx->bassEnhHpTarget = identityBiquad();
+    ctx->bassEnhBpLpCoeffs = ctx->bassEnhBpLpTarget = identityBiquad();
+    ctx->bassEnhShelfCoeffs = ctx->bassEnhShelfTarget = identityBiquad();
+    ctx->loudLowCoeffs = ctx->loudLowTarget = identityBiquad();
+    ctx->loudHighCoeffs = ctx->loudHighTarget = identityBiquad();
+    ctx->clarityHpCoeffs = identityBiquad();
+    ctx->clarityHarmHpCoeffs = identityBiquad();
+    ctx->spatialAmbHpCoeffs = identityBiquad();
+
+    ctx->bassEnhEnabled = false;
+    ctx->bassEnhAmount = 0.5f;
+    ctx->bassEnhCutoffHz = 100.f;
+    ctx->loudnessEnabled = false;
+    ctx->loudnessLevel = 60.f;
+    ctx->clarityEnabled = false;
+    ctx->clarityAmount = 0.4f;
+    ctx->spatialEnabled = false;
+    ctx->spatialAmount = 0.5f;
+    ctx->spatialRoomParam = 0.4f;
+    ctx->levelerEnabled = false;
+    ctx->levelerAmount = 0.5f;
+    ctx->levelerTargetDb = -18.f;
+
+    ctx->spatialBufL = static_cast<float *>(calloc(kSpatialBufSize, sizeof(float)));
+    ctx->spatialBufR = static_cast<float *>(calloc(kSpatialBufSize, sizeof(float)));
+    ctx->spatialSurL = static_cast<float *>(calloc(kSpatialBufSize, sizeof(float)));
+    ctx->spatialSurR = static_cast<float *>(calloc(kSpatialBufSize, sizeof(float)));
+    if (!ctx->spatialBufL || !ctx->spatialBufR || !ctx->spatialSurL || !ctx->spatialSurR) {
+        DSP_LOGE("nativeDspCreate: spatial buffer allocation failed — Spatial Audio disabled");
+        /** Non-fatal: the hot path skips the spatial stage when any buffer is null. */
+    }
+
+    updateAllEffects(ctx);
+    resetEffectsState(ctx);
+
     clearAllBiquadState(ctx);
 
     DSP_LOGI("DspContext created — sampleRate=%d, channels=%d, fftSize=%d",
@@ -1039,14 +1797,14 @@ Java_app_simple_felicity_engine_processors_DspProcessor_nativeDspConfigure(
     ctx->sampleRate = static_cast<int>(sampleRate);
     ctx->channelCount = static_cast<int>(channelCount);
 
-    /** Recompute every band at the new sample rate. */
-    for (int b = 0; b < kDspEqBandCount; ++b) {
-        const BiquadCoeffs c = ctx->eqFlat
-                               ? identityBiquad()
-                               : computePeakingEq(kDspEqCenterHz[b], 0.f, ctx->sampleRate);
-        ctx->eqCoeffs[b] = c;
-        ctx->eqTargetCoeffs[b] = c;
+    /** Reset every band to flat; the Kotlin layer pushes the real gains again right after. */
+    for (int b = 0; b < kDspMaxEqBands; ++b) {
+        ctx->eqCoeffs[b] = identityBiquad();
+        ctx->eqTargetCoeffs[b] = identityBiquad();
     }
+    ctx->limiterGain = 1.0f;
+    updateLimiterRelease(ctx);
+    updateCrossfeed(ctx);
     const BiquadCoeffs bass = computeLowShelf(kDspBassShelfHz, 0.f, ctx->sampleRate);
     ctx->bassCoeffs = bass;
     ctx->bassTargetCoeffs = bass;
@@ -1082,6 +1840,10 @@ Java_app_simple_felicity_engine_processors_DspProcessor_nativeDspConfigure(
      */
     initReverb(ctx);
 
+    /** Rebuild every sound effect for the new rate and start them from silence. */
+    updateAllEffects(ctx);
+    resetEffectsState(ctx);
+
     DSP_LOGI("DspContext reconfigured — sampleRate=%d, channels=%d",
              ctx->sampleRate, ctx->channelCount);
 }
@@ -1116,6 +1878,16 @@ Java_app_simple_felicity_engine_processors_DspProcessor_nativeDspSetEqBands(
         if (fabsf(db) >= kDspFlatThresholdDb) anyActive = true;
     }
     env->ReleaseFloatArrayElements(bandGains, gains, JNI_ABORT);
+
+    /* Flatten any extra parametric bands left over from a previous setPeqBands call. */
+    for (int b = kDspEqBandCount; b < kDspMaxEqBands; ++b) {
+        ctx->eqTargetCoeffs[b] = identityBiquad();
+    }
+    /* Graphic bands always filter both channels. */
+    for (int b = 0; b < kDspMaxEqBands; ++b) {
+        ctx->eqChannel[b] = kPeqChannelBoth;
+    }
+    ctx->eqActiveBands = kDspEqBandCount;
 
     ctx->eqFlat = !anyActive;
 
@@ -1188,7 +1960,7 @@ Java_app_simple_felicity_engine_processors_DspProcessor_nativeDspSetBassAndTrebl
  *
  * The same [DspContext::eqCoeffs] array is reused, so switching between graphic and
  * parametric mode is simply a matter of calling one function or the other. The band
- * count is limited to [kDspEqBandCount]; any extra entries in the arrays are ignored.
+ * count is limited to [kDspMaxEqBands] (64); any extra entries in the arrays are ignored.
  *
  * @param env      JNI environment pointer.
  * @param thiz     Calling Java/Kotlin object (unused).
@@ -1207,7 +1979,7 @@ Java_app_simple_felicity_engine_processors_DspProcessor_nativeDspSetPeqBands(
     auto *ctx = reinterpret_cast<DspContext *>(handle);
     if (!ctx) return;
 
-    const int bandCount = (count < kDspEqBandCount) ? count : kDspEqBandCount;
+    const int bandCount = (count < kDspMaxEqBands) ? count : kDspMaxEqBands;
 
     jfloat *gPtr = env->GetFloatArrayElements(gains, nullptr);
     jfloat *fPtr = env->GetFloatArrayElements(freqs, nullptr);
@@ -1219,15 +1991,20 @@ Java_app_simple_felicity_engine_processors_DspProcessor_nativeDspSetPeqBands(
         const float db = gPtr[b];
         const float freq = fPtr[b];
         const float q = qPtr[b];
-        const int type = tPtr[b];
+        const int packed = tPtr[b];
+        const int type = packed & kPeqTypeMask;
+        const int channel = (packed >> kPeqChannelShift) & 0x3;
         ctx->eqTargetCoeffs[b] = computePeakingEqWithQ(freq, db, q, ctx->sampleRate, type);
-        if (fabsf(db) >= kDspFlatThresholdDb) anyActive = true;
+        ctx->eqChannel[b] = (channel <= kPeqChannelRight) ? channel : kPeqChannelBoth;
+        const bool gainless = type >= kPeqTypeLowPass && type <= kPeqTypeNotch;
+        if (gainless || fabsf(db) >= kDspFlatThresholdDb) anyActive = true;
     }
     /* Silence any bands beyond the supplied count so stale graphic-EQ coefficients
        from a previous setEqBands call don't bleed through. */
-    for (int b = bandCount; b < kDspEqBandCount; ++b) {
+    for (int b = bandCount; b < kDspMaxEqBands; ++b) {
         ctx->eqTargetCoeffs[b] = identityBiquad();
     }
+    ctx->eqActiveBands = bandCount;
     ctx->eqFlat = !anyActive;
 
     env->ReleaseFloatArrayElements(gains, gPtr, JNI_ABORT);
@@ -1363,6 +2140,12 @@ Java_app_simple_felicity_engine_processors_DspProcessor_nativeDspProcessAudio(
     const float satComp = ctx->satCompensation;
     const bool reverbActive = ctx->reverbEnabled;
 
+    /* Meters: input level (after the Kotlin-side preamp) before any processing. */
+    {
+        const float in = peakOf(buf, totalSamples);
+        if (in > ctx->meterPeakIn) ctx->meterPeakIn = in;
+    }
+
     /**
      * Coefficient smoothing — runs once per buffer callback before any audio is processed.
      *
@@ -1375,7 +2158,7 @@ Java_app_simple_felicity_engine_processors_DspProcessor_nativeDspProcessAudio(
      * 0.3 means each callback closes 30 % of the remaining gap, which settles in about
      * 10 callbacks (~100 ms at typical buffer sizes) — imperceptible to the human ear.
      */
-    for (int b = 0; b < kDspEqBandCount; ++b) {
+    for (int b = 0; b < kDspMaxEqBands; ++b) {
         BiquadCoeffs &a = ctx->eqCoeffs[b];
         const BiquadCoeffs &t = ctx->eqTargetCoeffs[b];
         a.b0 += kCoeffSmoothAlpha * (t.b0 - a.b0);
@@ -1402,6 +2185,13 @@ Java_app_simple_felicity_engine_processors_DspProcessor_nativeDspProcessAudio(
         a.a1 += kCoeffSmoothAlpha * (t.a1 - a.a1);
         a.a2 += kCoeffSmoothAlpha * (t.a2 - a.a2);
     }
+    /* Sound-effect filters whose settings can change live (cutoff, strength, level). */
+    smoothBiquad(ctx->bassEnhLpCoeffs, ctx->bassEnhLpTarget);
+    smoothBiquad(ctx->bassEnhHpCoeffs, ctx->bassEnhHpTarget);
+    smoothBiquad(ctx->bassEnhBpLpCoeffs, ctx->bassEnhBpLpTarget);
+    smoothBiquad(ctx->bassEnhShelfCoeffs, ctx->bassEnhShelfTarget);
+    smoothBiquad(ctx->loudLowCoeffs, ctx->loudLowTarget);
+    smoothBiquad(ctx->loudHighCoeffs, ctx->loudHighTarget);
 
     /**
      * Stage 1: 10-Band peaking EQ.
@@ -1409,16 +2199,40 @@ Java_app_simple_felicity_engine_processors_DspProcessor_nativeDspProcessAudio(
      * Bass and treble shelves are processed independently in Stage 2 below,
      * and are NOT affected by the [eqEnabled] toggle.
      */
+    /*
+     * Shrink the processed band count once bands that were removed have faded to identity.
+     * Until then they keep running so removing a band never clicks.
+     */
+    /* Only the audio thread writes eqProcessBands; setters only change eqActiveBands. */
+    const int activeBands = ctx->eqActiveBands;
+    int eqBands = ctx->eqProcessBands;
+    if (eqBands < activeBands) eqBands = activeBands;
+    while (eqBands > activeBands && isNearIdentity(ctx->eqCoeffs[eqBands - 1])) {
+        eqBands--;
+    }
+    ctx->eqProcessBands = eqBands;
+
     if (eqEn && !eqFlat) {
         if (ch == 2) {
-            for (int b = 0; b < kDspEqBandCount; ++b) {
-                applyBiquadStereo(buf, numFrames,
-                                  ctx->eqCoeffs[b],
-                                  ctx->eqState[0][b],
-                                  ctx->eqState[1][b]);
+            for (int b = 0; b < eqBands; ++b) {
+                const int bandChannel = ctx->eqChannel[b];
+                if (bandChannel == kPeqChannelBoth) {
+                    applyBiquadStereo(buf, numFrames,
+                                      ctx->eqCoeffs[b],
+                                      ctx->eqState[0][b],
+                                      ctx->eqState[1][b]);
+                } else {
+                    /* Left-only or right-only band: filter just that channel's samples. */
+                    const int offset = (bandChannel == kPeqChannelLeft) ? 0 : 1;
+                    BiquadState &st = ctx->eqState[offset][b];
+                    const BiquadCoeffs &c = ctx->eqCoeffs[b];
+                    for (int i = 0; i < numFrames; ++i) {
+                        buf[2 * i + offset] = applyBiquadScalar(buf[2 * i + offset], c, st);
+                    }
+                }
             }
         } else {
-            for (int b = 0; b < kDspEqBandCount; ++b) {
+            for (int b = 0; b < eqBands; ++b) {
                 applyBiquadMono(buf, totalSamples,
                                 ctx->eqCoeffs[b],
                                 ctx->eqState[0][b]);
@@ -1477,6 +2291,44 @@ Java_app_simple_felicity_engine_processors_DspProcessor_nativeDspProcessAudio(
     }
 
     /**
+     * Stage 5a-5e: Sound effects, in order Bass Enhance -> Loudness -> Clarity ->
+     * Spatial Audio -> Volume Leveler. Tone shaping comes first, then the spatial image,
+     * and the leveler last so it evens out the final loudness. Every stage is skipped once
+     * it is off and has finished fading out.
+     */
+    if (numFrames > 0) {
+        if (ctx->bassEnhEnabled || ctx->bassEnhAmountCur > kEffectEpsilon
+            || !isNearIdentity(ctx->bassEnhShelfCoeffs)) {
+            applyBassEnhance(buf, numFrames, ch, ctx);
+        }
+
+        applyLoudness(buf, numFrames, ch, ctx);
+
+        if (ctx->clarityEnabled || ctx->clarityAmountCur > kEffectEpsilon) {
+            applyClarity(buf, numFrames, ch, ctx);
+        }
+
+        const bool spatialBuffersOk = ctx->spatialBufL && ctx->spatialBufR
+                                      && ctx->spatialSurL && ctx->spatialSurR;
+        const float spatialTarget = ctx->spatialEnabled ? ctx->spatialAmount : 0.f;
+        if (ch == 2 && spatialBuffersOk
+            && (spatialTarget > kEffectEpsilon || ctx->spatialAmountCur > kEffectEpsilon)) {
+            applySpatial(buf, numFrames, ctx);
+        } else {
+            ctx->spatialRunning = false;
+            ctx->spatialAmountCur = 0.f;
+        }
+
+        if (ctx->levelerEnabled || fabsf(ctx->levelerGainDb) > 0.01f) {
+            applyLeveler(buf, numFrames, ch, ctx);
+        } else {
+            ctx->levelerGainDb = 0.f;
+            ctx->levelerGainLin = 1.f;
+            ctx->levelerMs = 0.0;
+        }
+    }
+
+    /**
      * Stage 6: Freeverb-style stereo reverb.
      *
      * Applied AFTER all tone-shaping stages (EQ, bass/treble, saturation) so the reverb
@@ -1495,8 +2347,41 @@ Java_app_simple_felicity_engine_processors_DspProcessor_nativeDspProcessAudio(
         }
     }
 
+    /** Stage 6b: Headphone crossfeed (stereo only, skipped when mono output is on). */
+    if (ch == 2 && ctx->crossfeedEnabled && !ctx->monoOutput) {
+        applyCrossfeed(buf, numFrames, ctx);
+    }
+
+    /** Stage 7: Mono mix (stereo only). */
+    if (ch == 2 && ctx->monoOutput) {
+        applyMonoMix(buf, numFrames);
+    }
+
+    /* Meters: level after all effects, and how many samples would clip without the limiter. */
+    {
+        const float pre = peakOf(buf, totalSamples);
+        if (pre > ctx->meterPeakPreLimit) ctx->meterPeakPreLimit = pre;
+        if (pre > 1.0f) ctx->meterClipped += static_cast<float>(countOverFullScale(buf, totalSamples));
+    }
+
+    /** Stage 8: Output peak limiter, so preamp and EQ boosts can be used without clipping. */
+    if (ctx->limiterEnabled) {
+        applyLimiter(buf, numFrames, ch, ctx);
+        if (ctx->limiterGain < ctx->meterLimiterMin) ctx->meterLimiterMin = ctx->limiterGain;
+    }
+
+    /** Stage 9: TPDF dither, only when the output will be quantized to 16 or 24 bits. */
+    if (ctx->ditherBits == 16 || ctx->ditherBits == 24) {
+        applyDither(buf, totalSamples, ctx);
+    }
+
+    {
+        const float out = peakOf(buf, totalSamples);
+        if (out > ctx->meterPeakOut) ctx->meterPeakOut = out;
+    }
+
     /**
-     * Stage 7: Visualizer handoff.
+     * Stage 10: Visualizer handoff.
      * Accumulate mono downmix and trigger the FFT when the buffer is full.
      * This is the only stage that is not conditional — the visualizer always receives
      * the fully processed audio so the spectrum display reflects all active effects.
@@ -1575,6 +2460,12 @@ Java_app_simple_felicity_engine_processors_DspProcessor_nativeDspDestroy(
         free(ctx->reverbL.allpass[i].buf);
         free(ctx->reverbR.allpass[i].buf);
     }
+
+    /** Free the Spatial Audio history buffers. */
+    free(ctx->spatialBufL);
+    free(ctx->spatialBufR);
+    free(ctx->spatialSurL);
+    free(ctx->spatialSurR);
 
     free(ctx);
 
@@ -1689,6 +2580,195 @@ Java_app_simple_felicity_engine_processors_DspProcessor_nativeDspSetReverb(
     if (coeffsChanged || sizeChanged) {
         updateReverbCoeffs(ctx);
     }
+}
+
+/**
+ * Turns mono output on or off. When on, stereo audio is summed so both speakers play the
+ * same signal (useful with one earbud or a mono speaker).
+ */
+JNIEXPORT void JNICALL
+Java_app_simple_felicity_engine_processors_DspProcessor_nativeDspSetMonoOutput(
+        JNIEnv * /*env*/, jobject /*thiz*/,
+        jlong handle, jboolean enabled) {
+
+    auto *ctx = reinterpret_cast<DspContext *>(handle);
+    if (!ctx) return;
+    ctx->monoOutput = (enabled == JNI_TRUE);
+}
+
+/**
+ * Configures the output peak limiter.
+ *
+ * @param enabled    True to run the limiter.
+ * @param ceilingDb  Maximum output peak in dBFS, clamped to [-12, 0].
+ */
+JNIEXPORT void JNICALL
+Java_app_simple_felicity_engine_processors_DspProcessor_nativeDspSetLimiter(
+        JNIEnv * /*env*/, jobject /*thiz*/,
+        jlong handle, jboolean enabled, jfloat ceilingDb) {
+
+    auto *ctx = reinterpret_cast<DspContext *>(handle);
+    if (!ctx) return;
+    const float db = fmaxf(-12.f, fminf(0.f, static_cast<float>(ceilingDb)));
+    ctx->limiterCeiling = powf(10.f, db / 20.f);
+    if (enabled == JNI_TRUE && !ctx->limiterEnabled) {
+        ctx->limiterGain = 1.0f;
+    }
+    ctx->limiterEnabled = (enabled == JNI_TRUE);
+}
+
+/**
+ * Copies the signal meters into [out] (at least 5 floats: peak in, peak before limiter,
+ * peak out, clipped sample count, lowest limiter gain) and resets them.
+ */
+JNIEXPORT void JNICALL
+Java_app_simple_felicity_engine_processors_DspProcessor_nativeDspReadMeters(
+        JNIEnv *env, jobject /*thiz*/,
+        jlong handle, jfloatArray out) {
+
+    auto *ctx = reinterpret_cast<DspContext *>(handle);
+    if (!ctx || env->GetArrayLength(out) < 5) return;
+    const float values[5] = {
+            ctx->meterPeakIn, ctx->meterPeakPreLimit, ctx->meterPeakOut,
+            ctx->meterClipped, ctx->meterLimiterMin
+    };
+    env->SetFloatArrayRegion(out, 0, 5, values);
+    ctx->meterPeakIn = 0.f;
+    ctx->meterPeakPreLimit = 0.f;
+    ctx->meterPeakOut = 0.f;
+    ctx->meterClipped = 0.f;
+    ctx->meterLimiterMin = 1.f;
+}
+
+/**
+ * Configures headphone crossfeed.
+ *
+ * @param enabled True to run crossfeed.
+ * @param level   Strength in [0, 1]; 1 mixes the other channel in at about -6 dB.
+ */
+JNIEXPORT void JNICALL
+Java_app_simple_felicity_engine_processors_DspProcessor_nativeDspSetCrossfeed(
+        JNIEnv * /*env*/, jobject /*thiz*/,
+        jlong handle, jboolean enabled, jfloat level) {
+
+    auto *ctx = reinterpret_cast<DspContext *>(handle);
+    if (!ctx) return;
+    const float lv = fmaxf(0.f, fminf(1.f, static_cast<float>(level)));
+    ctx->crossfeedGain = 0.5f * lv;
+    ctx->crossfeedNorm = 1.0f / (1.0f + ctx->crossfeedGain);
+    ctx->crossfeedEnabled = (enabled == JNI_TRUE);
+}
+
+/**
+ * Sets the dither target bit depth: 0 turns dither off, 16 or 24 adds TPDF noise at
+ * that word length. Any other value turns dither off.
+ */
+JNIEXPORT void JNICALL
+Java_app_simple_felicity_engine_processors_DspProcessor_nativeDspSetDither(
+        JNIEnv * /*env*/, jobject /*thiz*/,
+        jlong handle, jint bits) {
+
+    auto *ctx = reinterpret_cast<DspContext *>(handle);
+    if (!ctx) return;
+    ctx->ditherBits = (bits == 16 || bits == 24) ? static_cast<int>(bits) : 0;
+}
+
+/**
+ * Configures Bass Enhance (psychoacoustic bass harmonics plus a gentle low shelf).
+ *
+ * @param enabled  True to run the stage.
+ * @param amount   Strength in [0, 1].
+ * @param cutoffHz Bass isolation cutoff, clamped to [60, 150] Hz.
+ */
+JNIEXPORT void JNICALL
+Java_app_simple_felicity_engine_processors_DspProcessor_nativeDspSetBassEnhance(
+        JNIEnv * /*env*/, jobject /*thiz*/,
+        jlong handle, jboolean enabled, jfloat amount, jfloat cutoffHz) {
+
+    auto *ctx = reinterpret_cast<DspContext *>(handle);
+    if (!ctx) return;
+    ctx->bassEnhAmount = fmaxf(0.f, fminf(1.f, static_cast<float>(amount)));
+    ctx->bassEnhCutoffHz = fmaxf(kBassEnhMinHz, fminf(kBassEnhMaxHz, static_cast<float>(cutoffHz)));
+    ctx->bassEnhEnabled = (enabled == JNI_TRUE);
+    updateBassEnhance(ctx);
+}
+
+/**
+ * Configures loudness compensation.
+ *
+ * @param enabled True to run the stage.
+ * @param level   Listening level in [0, 100]; lower means more bass and treble compensation,
+ *                100 means none.
+ */
+JNIEXPORT void JNICALL
+Java_app_simple_felicity_engine_processors_DspProcessor_nativeDspSetLoudness(
+        JNIEnv * /*env*/, jobject /*thiz*/,
+        jlong handle, jboolean enabled, jfloat level) {
+
+    auto *ctx = reinterpret_cast<DspContext *>(handle);
+    if (!ctx) return;
+    ctx->loudnessLevel = fmaxf(0.f, fminf(100.f, static_cast<float>(level)));
+    ctx->loudnessEnabled = (enabled == JNI_TRUE);
+    updateLoudness(ctx);
+}
+
+/**
+ * Configures Clarity (high-band exciter with dynamic presence).
+ *
+ * @param enabled True to run the stage.
+ * @param amount  Strength in [0, 1].
+ */
+JNIEXPORT void JNICALL
+Java_app_simple_felicity_engine_processors_DspProcessor_nativeDspSetClarity(
+        JNIEnv * /*env*/, jobject /*thiz*/,
+        jlong handle, jboolean enabled, jfloat amount) {
+
+    auto *ctx = reinterpret_cast<DspContext *>(handle);
+    if (!ctx) return;
+    ctx->clarityAmount = fmaxf(0.f, fminf(1.f, static_cast<float>(amount)));
+    ctx->clarityEnabled = (enabled == JNI_TRUE);
+}
+
+/**
+ * Configures Spatial Audio (headphone speaker virtualization; stereo streams only).
+ *
+ * @param enabled  True to run the stage.
+ * @param amount   Strength in [0, 1].
+ * @param roomSize Room size in [0, 1]; spreads the early reflections further apart.
+ */
+JNIEXPORT void JNICALL
+Java_app_simple_felicity_engine_processors_DspProcessor_nativeDspSetSpatial(
+        JNIEnv * /*env*/, jobject /*thiz*/,
+        jlong handle, jboolean enabled, jfloat amount, jfloat roomSize) {
+
+    auto *ctx = reinterpret_cast<DspContext *>(handle);
+    if (!ctx) return;
+    ctx->spatialAmount = fmaxf(0.f, fminf(1.f, static_cast<float>(amount)));
+    const float room = fmaxf(0.f, fminf(1.f, static_cast<float>(roomSize)));
+    ctx->spatialEnabled = (enabled == JNI_TRUE);
+    if (fabsf(room - ctx->spatialRoomParam) > 0.001f) {
+        ctx->spatialRoomParam = room;
+        updateSpatial(ctx);
+    }
+}
+
+/**
+ * Configures the Volume Leveler (slow RMS automatic gain control).
+ *
+ * @param enabled  True to run the stage.
+ * @param amount   Strength in [0, 1]; 1 pulls the level all the way to the target.
+ * @param targetDb Target RMS level in dBFS, clamped to [-30, -10].
+ */
+JNIEXPORT void JNICALL
+Java_app_simple_felicity_engine_processors_DspProcessor_nativeDspSetLeveler(
+        JNIEnv * /*env*/, jobject /*thiz*/,
+        jlong handle, jboolean enabled, jfloat amount, jfloat targetDb) {
+
+    auto *ctx = reinterpret_cast<DspContext *>(handle);
+    if (!ctx) return;
+    ctx->levelerAmount = fmaxf(0.f, fminf(1.f, static_cast<float>(amount)));
+    ctx->levelerTargetDb = fmaxf(-30.f, fminf(-10.f, static_cast<float>(targetDb)));
+    ctx->levelerEnabled = (enabled == JNI_TRUE);
 }
 
 } // extern "C"

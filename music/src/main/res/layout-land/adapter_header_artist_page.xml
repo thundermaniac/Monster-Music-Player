@@ -163,50 +163,48 @@
             android:id="@+id/linearLayout"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:orientation="horizontal"
-            android:paddingVertical="@dimen/padding_5"
-            android:paddingHorizontal="@dimen/padding_5"
             android:clipChildren="false"
             android:clipToPadding="false"
-            app:layout_constraintBottom_toBottomOf="parent"
-            app:layout_constraintEnd_toEndOf="parent"
-            app:layout_constraintStart_toStartOf="parent"
-            app:layout_constraintTop_toBottomOf="@id/search">
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingHorizontal="@dimen/padding_15"
+            android:paddingVertical="@dimen/padding_8">
 
-            <app.simple.felicity.decorations.ripple.DynamicRippleTextView
+            <app.simple.felicity.decorations.highlight.HighlightTextView
                 android:id="@+id/play"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="@string/play"
-                android:textSize="@dimen/text_size_16"
-                android:padding="@dimen/padding_10"
-                android:drawablePadding="@dimen/padding_5"
-                android:drawableStart="@drawable/ic_play_16dp"
                 android:layout_gravity="center_vertical"
+                android:drawablePadding="@dimen/padding_8"
+                android:drawableStart="@drawable/ic_play_16dp"
                 android:gravity="center_vertical"
-                app:drawableTintStyle="accent"
-                app:layout_constraintBottom_toBottomOf="parent"
-                app:layout_constraintEnd_toEndOf="parent"
-                app:layout_constraintTop_toBottomOf="@id/poster" />
+                android:paddingHorizontal="@dimen/padding_15"
+                android:paddingVertical="@dimen/padding_8"
+                android:text="@string/play_all"
+                android:textSize="@dimen/text_size_14"
+                app:appFontStyle="bold"
+                app:drawableTint="@android:color/white"
+                app:drawableTintStyle="custom"
+                app:textColorStyle="tertiary"
+                app:useAccentColor="true" />
 
-            <app.simple.felicity.decorations.ripple.DynamicRippleTextView
+            <app.simple.felicity.decorations.highlight.HighlightTextView
                 android:id="@+id/shuffle"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="@string/shuffle"
-                android:textSize="@dimen/text_size_16"
-                android:drawableStart="@drawable/ic_shuffle_16dp"
-                android:padding="@dimen/padding_10"
-                android:layout_marginStart="@dimen/padding_5"
-                android:gravity="center_vertical"
-                android:src="@drawable/ic_shuffle"
                 android:layout_gravity="center_vertical"
-                android:drawablePadding="@dimen/padding_5"
+                android:layout_marginStart="@dimen/padding_8"
+                android:drawablePadding="@dimen/padding_8"
+                android:drawableStart="@drawable/ic_shuffle_16dp"
+                android:gravity="center_vertical"
+                android:paddingHorizontal="@dimen/padding_15"
+                android:paddingVertical="@dimen/padding_8"
+                android:text="@string/shuffle"
+                android:textSize="@dimen/text_size_14"
+                app:appFontStyle="bold"
                 app:drawableTintStyle="accent"
-                app:layout_constraintBottom_toBottomOf="@+id/play"
-                app:layout_constraintEnd_toStartOf="@+id/play"
-                app:layout_constraintTop_toTopOf="@+id/play"
-                tools:ignore="RtlSymmetry" />
+                app:highlightMode="outline"
+                app:textColorStyle="primary" />
 
             <Space
                 android:layout_width="0dp"
@@ -219,7 +217,7 @@
                 android:layout_width="@dimen/button_size"
                 android:layout_height="@dimen/button_size"
                 android:layout_gravity="center_vertical"
-                android:src="@drawable/ic_menu"
+                android:src="@drawable/ic_more_vert"
                 app:buttonTintType="regular" />
 
         </LinearLayout>

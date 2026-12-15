@@ -1,15 +1,18 @@
 package app.simple.felicity.repository.loader
 
 import android.content.Context
+import android.net.Uri
 import android.provider.DocumentsContract
 import android.util.Log
 import androidx.annotation.WorkerThread
 import androidx.core.net.toUri
-import app.simple.felicity.core.m3u.M3uParser
+import app.simple.felicity.core.m3u.PlaylistFileParser
 import app.simple.felicity.repository.database.instances.AudioDatabase
 import app.simple.felicity.repository.models.Audio
 import app.simple.felicity.repository.models.Playlist
 import app.simple.felicity.repository.models.PlaylistSongCrossRef
+import app.simple.felicity.repository.radio.RadioStation
+import app.simple.felicity.repository.radio.RadioStationStore
 import app.simple.felicity.repository.scanners.AudioScanner
 import app.simple.felicity.repository.scanners.SAFFile
 import app.simple.felicity.shared.utils.ProcessUtils.checkNotMainThread
@@ -92,6 +95,9 @@ class PlaylistDatabaseLoader @Inject constructor(private val context: Context) {
             it.m3uFilePath != null && it.m3uFilePath !in visitedKeys
         }
 
+        // Drop internet radio streams whose source playlist file no longer exists.
+        RadioStationStore.retainSources(context, visitedKeys)
+
         if (filesToProcess.isEmpty() && stalePlaylists.isEmpty()) {
             Log.d(TAG, "M3U processing done in ${(System.currentTimeMillis() - startTime) / 1000}s — " +
                     "No playlists to update or delete.")
@@ -138,7 +144,8 @@ class PlaylistDatabaseLoader @Inject constructor(private val context: Context) {
                 continue
             }
 
-            val parsed = M3uParser.parse(content)
+            // Picks the M3U/M3U8, PLS or WPL parser based on the file extension.
+            val parsed = PlaylistFileParser.parse(name, content)
             val playlistName = parsed.name?.takeIf { it.isNotBlank() }
                 ?: name.substringBeforeLast('.').ifBlank { "Unnamed Playlist" }
 
@@ -171,10 +178,30 @@ class PlaylistDatabaseLoader @Inject constructor(private val context: Context) {
             }
 
             val crossRefs = mutableListOf<PlaylistSongCrossRef>()
+            val streams = mutableListOf<RadioStation>()
 
             for ((index, entry) in parsed.entries.withIndex()) {
+                // Internet radio / network streams can't be matched against the file library;
+                // keep them in the radio store instead of dropping them.
+                if (PlaylistFileParser.isStreamUrl(entry.path)) {
+                    val url = entry.path.trim()
+                    streams.add(RadioStation(
+                            name = entry.title?.takeIf { it.isNotBlank() } ?: url,
+                            url = url,
+                            source = uriKey
+                    ))
+                    continue
+                }
+
+                // file:// URIs (common in PLS/WPL) are percent-encoded; turn them into plain paths.
+                val rawPath = if (entry.path.startsWith("file:", ignoreCase = true)) {
+                    Uri.decode(entry.path.substringAfter(':').trimStart('/').let { "/$it" })
+                } else {
+                    entry.path
+                }
+
                 // Normalize Windows-style backslashes — common when M3U files are made on a PC.
-                val entryPath = entry.path.replace('\\', '/')
+                val entryPath = rawPath.replace('\\', '/')
                 val entryFilename = entryPath.substringAfterLast('/').lowercase()
 
                 val resolved = resolveEntry(
@@ -194,6 +221,11 @@ class PlaylistDatabaseLoader @Inject constructor(private val context: Context) {
                 }
 
                 crossRefs.add(PlaylistSongCrossRef(playlistId, hash, index))
+            }
+
+            RadioStationStore.replaceForSource(context, uriKey, streams)
+            if (streams.isNotEmpty()) {
+                Log.d(TAG, "Kept ${streams.size} stream(s) from '$playlistName' as radio stations")
             }
 
             if (crossRefs.isEmpty()) {

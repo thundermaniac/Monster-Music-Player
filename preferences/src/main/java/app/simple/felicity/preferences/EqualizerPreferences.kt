@@ -2,6 +2,8 @@
 
 import androidx.core.content.edit
 import app.simple.felicity.manager.SharedPreferences
+import app.simple.felicity.shared.models.GraphicEqLayout
+import java.util.Locale
 
 /**
  * Manages all equalizer-related audio processing preferences for the Felicity playback engine.
@@ -162,6 +164,19 @@ object EqualizerPreferences {
     const val PEQ_BANDS_RAW = "eq_peq_bands_raw"
 
     /**
+     * Number of bands in the graphic equalizer: one of [GraphicEqLayout.SUPPORTED_BAND_COUNTS]
+     * (5, 10, 15 or 31). Defaults to 10, which runs on the native ISO octave EQ.
+     */
+    const val GRAPHIC_BAND_COUNT = "eq_graphic_band_count"
+
+    /**
+     * Prefix for the saved gains of each graphic layout other than 10 bands. The full key
+     * is this prefix plus the band count (e.g. "eq_graphic_gains_31") and holds the gains
+     * as comma-separated floats. The 10-band layout keeps using [EQ_BAND_KEY_PREFIX].
+     */
+    const val GRAPHIC_GAINS_KEY_PREFIX = "eq_graphic_gains_"
+
+    /**
      * Stores the last selected tab in the Presets screen.
      * Either "SAVED_PRESETS" or "HEADPHONE_PROFILES".
      */
@@ -296,6 +311,66 @@ object EqualizerPreferences {
             }
         }
     }
+
+    // -------------------------------------------------------------------------
+    // Graphic EQ band layouts (5, 10, 15 or 31 bands)
+    // -------------------------------------------------------------------------
+
+    /** Persists the graphic EQ band count; unsupported values fall back to 10. */
+    fun setGraphicBandCount(count: Int) {
+        SharedPreferences.getSharedPreferences().edit {
+            putInt(GRAPHIC_BAND_COUNT, GraphicEqLayout.sanitize(count))
+        }
+    }
+
+    /** Returns the graphic EQ band count. Defaults to 10. */
+    fun getGraphicBandCount(): Int {
+        return GraphicEqLayout.sanitize(
+                SharedPreferences.getSharedPreferences()
+                    .getInt(GRAPHIC_BAND_COUNT, GraphicEqLayout.DEFAULT_BAND_COUNT))
+    }
+
+    /** Returns true when gains for the [count]-band layout have been saved before. */
+    fun hasGraphicBandGains(count: Int): Boolean {
+        val prefs = SharedPreferences.getSharedPreferences()
+        return if (GraphicEqLayout.sanitize(count) == GraphicEqLayout.BANDS_10) {
+            prefs.contains(EQ_BAND_KEY_PREFIX + 0)
+        } else {
+            prefs.contains(GRAPHIC_GAINS_KEY_PREFIX + count)
+        }
+    }
+
+    /**
+     * Returns the saved gains of the [count]-band layout, [count] values long. Bands that were
+     * never saved are 0 dB. The 10-band layout reads the [EQ_BAND_KEY_PREFIX] keys.
+     */
+    fun getGraphicBandGains(count: Int): FloatArray {
+        val layout = GraphicEqLayout.sanitize(count)
+        if (layout == GraphicEqLayout.BANDS_10) return getAllBandGains()
+        val raw = SharedPreferences.getSharedPreferences()
+            .getString(GRAPHIC_GAINS_KEY_PREFIX + layout, null)
+            ?: return FloatArray(layout)
+        val parts = raw.split(",")
+        return FloatArray(layout) { i ->
+            (parts.getOrNull(i)?.trim()?.toFloatOrNull() ?: 0f).coerceIn(-15f, 15f)
+        }
+    }
+
+    /** Saves all gains of the [count]-band layout in one write. */
+    fun setGraphicBandGains(count: Int, gains: FloatArray) {
+        val layout = GraphicEqLayout.sanitize(count)
+        if (layout == GraphicEqLayout.BANDS_10) {
+            setAllBandGains(gains)
+            return
+        }
+        val raw = (0 until layout).joinToString(",") { i ->
+            String.format(Locale.US, "%.2f", gains.getOrElse(i) { 0f }.coerceIn(-15f, 15f))
+        }
+        SharedPreferences.getSharedPreferences().edit { putString(GRAPHIC_GAINS_KEY_PREFIX + layout, raw) }
+    }
+
+    /** Returns the gains of the active graphic layout ([getGraphicBandCount] values). */
+    fun getActiveGraphicBandGains(): FloatArray = getGraphicBandGains(getGraphicBandCount())
 
     // -------------------------------------------------------------------------
     // Bass and treble tone controls

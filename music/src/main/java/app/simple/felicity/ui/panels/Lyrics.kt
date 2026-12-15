@@ -109,6 +109,10 @@ class Lyrics : MediaFragment(), AddLyrics.Companion.OnLyricsCreatedListener {
             MediaPlaybackManager.seekTo(timeInMillis)
         }
 
+        binding.backButton.setOnClickListener {
+            goBack()
+        }
+
         binding.settings.setOnClickListener {
             childFragmentManager.showLyricsMenu().setOnMenuListener(object : LyricsMenu.Companion.LyricsMenuListener {
                 override fun onTimeMinusClicked() {
@@ -334,6 +338,7 @@ class Lyrics : MediaFragment(), AddLyrics.Companion.OnLyricsCreatedListener {
 
             binding.title.setTextColorMode(TypeFaceTextView.WHITE)
             binding.artists.setTextColorMode(TypeFaceTextView.SECONDARY_WHITE)
+            binding.backButton.setTintMode(ThemeImageButton.WHITE)
             binding.search.setTintMode(ThemeImageButton.WHITE)
             binding.settings.setTintMode(ThemeImageButton.WHITE)
             requireLightBarIcons()
@@ -352,6 +357,7 @@ class Lyrics : MediaFragment(), AddLyrics.Companion.OnLyricsCreatedListener {
 
             binding.title.setTextColorMode(TypeFaceTextView.BOLD)
             binding.artists.setTextColorMode(TypeFaceTextView.SECONDARY)
+            binding.backButton.setTintMode(ThemeImageButton.REGULAR)
             binding.search.setTintMode(ThemeImageButton.REGULAR)
             binding.settings.setTintMode(ThemeImageButton.REGULAR)
 

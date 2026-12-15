@@ -1,7 +1,10 @@
 package app.simple.felicity.engine.managers
 
+import android.content.SharedPreferences.OnSharedPreferenceChangeListener
 import app.simple.felicity.engine.processors.NativeDspAudioProcessor
+import app.simple.felicity.manager.SharedPreferences
 import app.simple.felicity.preferences.EqualizerPreferences
+import app.simple.felicity.shared.models.GraphicEqLayout
 import app.simple.felicity.shared.models.ParsedBand
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -50,10 +53,22 @@ object EqualizerManager {
      * Initialized from [EqualizerPreferences] so UI collectors see the persisted state
      * immediately, even before any user interaction.
      */
-    private val _bandGainsFlow = MutableStateFlow(EqualizerPreferences.getAllBandGains())
+    private val _bandGainsFlow = MutableStateFlow(EqualizerPreferences.getActiveGraphicBandGains())
 
     /**
-     * Read-only [StateFlow] of the current 10-band gain array (dB, [-15..+15]).
+     * Backing flow for the graphic EQ band count (5, 10, 15 or 31).
+     */
+    private val _graphicBandCountFlow = MutableStateFlow(EqualizerPreferences.getGraphicBandCount())
+
+    /**
+     * Read-only [StateFlow] of the graphic EQ band count. [bandGainsFlow] always holds
+     * exactly this many gains.
+     */
+    val graphicBandCountFlow: StateFlow<Int> = _graphicBandCountFlow.asStateFlow()
+
+    /**
+     * Read-only [StateFlow] of the current graphic EQ gain array (dB, [-15..+15]), one value
+     * per band of the active layout (see [graphicBandCountFlow]).
      * The equalizer UI should collect this to stay in sync with any externally
      * driven changes such as preset loading or [resetAllBands].
      */
@@ -117,27 +132,29 @@ object EqualizerManager {
     fun attachProcessor(nativeDspProcessor: NativeDspAudioProcessor) {
         processor = nativeDspProcessor
 
-        val savedGains = EqualizerPreferences.getAllBandGains()
+        val bandCount = EqualizerPreferences.getGraphicBandCount()
+        val savedGains = EqualizerPreferences.getGraphicBandGains(bandCount)
         if (EqualizerPreferences.isParametricEqMode()) {
             val peqBands = loadPeqBandsFromPreferences()
             if (peqBands.isNotEmpty()) {
-                val gains = FloatArray(peqBands.size) { peqBands[it].gain }
-                val qValues = FloatArray(peqBands.size) { peqBands[it].q }
-                val frequencies = FloatArray(peqBands.size) { peqBands[it].frequencyHz }
-                val types = IntArray(peqBands.size) { peqBands[it].type }
-                nativeDspProcessor.setPeqBands(gains, frequencies, qValues, types)
+                pushPeqBands(nativeDspProcessor, peqBands)
             }
         } else {
-            /** Only the 10 EQ bands are managed here; bass and treble are handled separately. */
-            nativeDspProcessor.setEqBands(savedGains)
+            /** Bass and treble are handled separately. */
+            pushGraphicBands(nativeDspProcessor, bandCount, savedGains)
         }
-        
+
         nativeDspProcessor.eqEnabled = EqualizerPreferences.isEqEnabled()
         val savedPreamp = EqualizerPreferences.getPreampDb()
         nativeDspProcessor.setPreamp(savedPreamp)
+        _graphicBandCountFlow.value = bandCount
         _bandGainsFlow.value = savedGains
         _preampFlow.value = savedPreamp
         _eqEnabledFlow.value = nativeDspProcessor.eqEnabled
+
+        // The player service only listens for the 10-band keys, so the band-count and
+        // per-layout gain keys are watched here (for example when settings change the layout).
+        SharedPreferences.registerListener(layoutPreferenceListener)
     }
 
     /**
@@ -146,7 +163,112 @@ object EqualizerManager {
      * manager does not hold a stale reference after the player is torn down.
      */
     fun detachProcessor() {
+        SharedPreferences.unregisterListener(layoutPreferenceListener)
         processor = null
+    }
+
+    /**
+     * Re-applies the graphic layout when its band count or its saved gains are changed
+     * from outside this manager. Changes this manager made itself are already applied and
+     * are skipped by comparing with the current flow values.
+     */
+    private val layoutPreferenceListener = OnSharedPreferenceChangeListener { _, key ->
+        when {
+            key == EqualizerPreferences.GRAPHIC_BAND_COUNT -> {
+                val count = EqualizerPreferences.getGraphicBandCount()
+                if (count != _graphicBandCountFlow.value) setGraphicBandCount(count)
+            }
+            key != null && key.startsWith(EqualizerPreferences.GRAPHIC_GAINS_KEY_PREFIX) -> {
+                val count = _graphicBandCountFlow.value
+                if (key == EqualizerPreferences.GRAPHIC_GAINS_KEY_PREFIX + count) {
+                    val gains = EqualizerPreferences.getGraphicBandGains(count)
+                    if (!sameGains(gains, _bandGainsFlow.value)) setAllGains(gains, persist = false)
+                }
+            }
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Graphic layout
+    // -------------------------------------------------------------------------
+
+    /** Returns the active graphic EQ band count (5, 10, 15 or 31). */
+    fun getGraphicBandCount(): Int = _graphicBandCountFlow.value
+
+    /**
+     * Switches the graphic EQ to the [count]-band layout. Each layout keeps its own saved
+     * gains; a layout that has never been used starts from the current curve, interpolated
+     * onto its frequencies. The new layout is pushed to the engine when graphic mode is active.
+     *
+     * @param count One of [GraphicEqLayout.SUPPORTED_BAND_COUNTS].
+     */
+    fun setGraphicBandCount(count: Int) {
+        val newCount = GraphicEqLayout.sanitize(count)
+        val oldCount = _graphicBandCountFlow.value
+
+        // Gains are worked out and the flow updated before the count is saved: saving it
+        // notifies layoutPreferenceListener synchronously, which must then see no change.
+        val gains = if (EqualizerPreferences.hasGraphicBandGains(newCount)) {
+            EqualizerPreferences.getGraphicBandGains(newCount)
+        } else {
+            GraphicEqLayout.resample(_bandGainsFlow.value, oldCount, newCount).also {
+                EqualizerPreferences.setGraphicBandGains(newCount, it)
+            }
+        }
+
+        _graphicBandCountFlow.value = newCount
+        if (EqualizerPreferences.getGraphicBandCount() != newCount) {
+            EqualizerPreferences.setGraphicBandCount(newCount)
+        }
+
+        if (!EqualizerPreferences.isParametricEqMode()) {
+            processor?.let { pushGraphicBands(it, newCount, gains) }
+        }
+        _bandGainsFlow.value = gains
+    }
+
+    /**
+     * Sets every band of the active graphic layout at once, optionally persists them, and
+     * pushes them to the engine. Missing values are 0 dB; extra values are ignored.
+     */
+    fun setAllGains(gains: FloatArray, persist: Boolean = true) {
+        val count = _graphicBandCountFlow.value
+        val clamped = FloatArray(count) { gains.getOrElse(it) { 0f }.coerceIn(-15f, 15f) }
+        // The flow is updated before saving so preference listeners see the new values.
+        _bandGainsFlow.value = clamped
+        if (persist) {
+            EqualizerPreferences.setGraphicBandGains(count, clamped)
+        }
+        if (!EqualizerPreferences.isParametricEqMode()) {
+            processor?.let { pushGraphicBands(it, count, clamped) }
+        }
+    }
+
+    /** True when both arrays have the same size and every gain matches within 0.01 dB. */
+    private fun sameGains(a: FloatArray, b: FloatArray): Boolean {
+        if (a.size != b.size) return false
+        return a.indices.all { kotlin.math.abs(a[it] - b[it]) < 0.01f }
+    }
+
+    /**
+     * Applies a 10-band graphic preset to the active layout. When the layout has a
+     * different band count the preset curve is interpolated across frequencies.
+     */
+    fun applyTenBandPreset(gains: FloatArray) {
+        val count = _graphicBandCountFlow.value
+        setAllGains(GraphicEqLayout.resample(gains, GraphicEqLayout.BANDS_10, count))
+    }
+
+    /**
+     * Pushes the graphic layout to [target]: the native ISO path for 10 bands, otherwise
+     * one peaking filter per band at the layout's fixed frequencies.
+     */
+    private fun pushGraphicBands(target: NativeDspAudioProcessor, count: Int, gains: FloatArray) {
+        if (count == GraphicEqLayout.BANDS_10) {
+            target.setEqBands(FloatArray(GraphicEqLayout.BANDS_10) { gains.getOrElse(it) { 0f } })
+        } else {
+            pushPeqBands(target, GraphicEqLayout.toPeakingBands(count, gains))
+        }
     }
 
     // -------------------------------------------------------------------------
@@ -157,36 +279,50 @@ object EqualizerManager {
      * Sets the gain for a single EQ band, optionally persists it to [EqualizerPreferences],
      * applies it to the live [NativeDspAudioProcessor], and updates [bandGainsFlow].
      *
-     * @param band    Zero-based band index in [0..9] (31 Hz → 16 kHz).
+     * @param band    Zero-based band index in the active layout (lowest frequency first).
      * @param gainDb  Gain in dB, clamped to [-15..+15].
      * @param persist Pass false to skip the SharedPreferences write when the value was
      *                already saved by the caller (e.g., during a batch preset load).
      */
     fun setBandGain(band: Int, gainDb: Float, persist: Boolean = true) {
-        if (band !in 0..9) return
+        val count = _graphicBandCountFlow.value
+        if (band !in 0 until count) return
         val clamped = gainDb.coerceIn(-15f, 15f)
 
+        val updated = _bandGainsFlow.value.copyOf(count)
+        updated[band] = clamped
+        // The flow is updated before saving so preference listeners see the new values.
+        _bandGainsFlow.value = updated
+
         if (persist) {
-            EqualizerPreferences.setBandGain(band, clamped)
+            if (count == GraphicEqLayout.BANDS_10) {
+                EqualizerPreferences.setBandGain(band, clamped)
+            } else {
+                EqualizerPreferences.setGraphicBandGains(count, updated)
+            }
         }
 
-        processor?.setBandGain(band, clamped)
-
-        val updated = _bandGainsFlow.value.copyOf()
-        updated[band] = clamped
-        _bandGainsFlow.value = updated
+        if (count == GraphicEqLayout.BANDS_10) {
+            processor?.setBandGain(band, clamped)
+        } else if (!EqualizerPreferences.isParametricEqMode()) {
+            processor?.let { pushGraphicBands(it, count, updated) }
+        }
     }
 
     /**
-     * Reads the persisted gain for [band] from [EqualizerPreferences] and applies it to the
-     * processor. Called by the player service's
+     * Reads the persisted gain for 10-band [band] from [EqualizerPreferences] and applies it
+     * to the processor. Called by the player service's
      * [android.content.SharedPreferences.OnSharedPreferenceChangeListener] when a UI-driven
      * preference write arrives so the engine stays in sync.
+     *
+     * The per-band keys belong to the 10-band layout only, so this does nothing while
+     * another layout is active (the saved 10-band gains are used when it is picked again).
      *
      * @param band Zero-based band index in [0..9].
      */
     fun applyBandFromPreference(band: Int) {
         if (band !in 0..9) return
+        if (_graphicBandCountFlow.value != GraphicEqLayout.BANDS_10) return
         val gainDb = EqualizerPreferences.getBandGain(band)
         setBandGain(band, gainDb, persist = false)
     }
@@ -194,24 +330,28 @@ object EqualizerManager {
     /**
      * Returns the current gain for [band] in dB, sourced from [bandGainsFlow].
      *
-     * @param band Zero-based band index in [0..9].
+     * @param band Zero-based band index in the active layout.
      */
     fun getBandGain(band: Int): Float {
-        if (band !in 0..9) return 0f
-        return _bandGainsFlow.value[band]
+        return _bandGainsFlow.value.getOrElse(band) { 0f }
     }
 
-    /** Returns a snapshot of all 10 band gains in dB from the current [bandGainsFlow] value. */
+    /** Returns a snapshot of the active layout's band gains in dB from [bandGainsFlow]. */
     fun getAllGains(): FloatArray = _bandGainsFlow.value.copyOf()
 
     /**
-     * Resets all 10 graphic EQ bands to 0 dB (flat), persists the flat state, resets the
-     * processor, and updates [bandGainsFlow].
+     * Resets every band of the active graphic layout to 0 dB (flat), persists the flat
+     * state, resets the processor, and updates [bandGainsFlow].
      */
     fun resetAllBands() {
-        val flat = FloatArray(10)
-        EqualizerPreferences.setAllBandGains(flat)
-        processor?.resetEqBands()
+        val count = _graphicBandCountFlow.value
+        val flat = FloatArray(count)
+        EqualizerPreferences.setGraphicBandGains(count, flat)
+        if (count == GraphicEqLayout.BANDS_10) {
+            processor?.resetEqBands()
+        } else if (!EqualizerPreferences.isParametricEqMode()) {
+            processor?.let { pushGraphicBands(it, count, flat) }
+        }
         _bandGainsFlow.value = flat
     }
 
@@ -312,17 +452,38 @@ object EqualizerManager {
      * @param persist Pass false when the caller has already serialized and saved the value,
      *                to avoid a redundant SharedPreferences write.
      */
-    fun setPeqBands(bands: List<ParsedBand>, persist: Boolean = true) {
+    fun setPeqBands(allBands: List<ParsedBand>, persist: Boolean = true) {
+        // The native engine runs at most MAX_PEQ_BANDS filters; drop the rest so the UI,
+        // the saved preset and the sound all match.
+        val bands = allBands.take(ParsedBand.MAX_PEQ_BANDS)
         if (persist) {
             EqualizerPreferences.setPeqBandsRaw(serializePeqBands(bands))
         }
-        val gains = FloatArray(bands.size) { bands[it].gain }
-        val qValues = FloatArray(bands.size) { bands[it].q }
-        val frequencies = FloatArray(bands.size) { bands[it].frequencyHz }
-        val types = IntArray(bands.size) { bands[it].type }
-
-        processor?.setPeqBands(gains, frequencies, qValues, types)
+        processor?.let { pushPeqBands(it, bands) }
         _peqBandsFlow.value = bands
+    }
+
+    /**
+     * Returns the bands the engine should run: the enabled ones, at most
+     * [ParsedBand.MAX_PEQ_BANDS]. When every band is disabled a single flat (0 dB) peaking
+     * band is returned so the engine stays in parametric mode and plays the signal unchanged.
+     */
+    fun bandsForEngine(bands: List<ParsedBand>): List<ParsedBand> {
+        val active = bands.take(ParsedBand.MAX_PEQ_BANDS).filter { it.enabled }
+        if (active.isEmpty() && bands.isNotEmpty()) {
+            return listOf(ParsedBand(gain = 0f, q = 1f, frequencyHz = 1000f))
+        }
+        return active
+    }
+
+    /** Sends the enabled bands of [bands] to [target] (see [bandsForEngine]). */
+    private fun pushPeqBands(target: NativeDspAudioProcessor, bands: List<ParsedBand>) {
+        val active = bandsForEngine(bands)
+        val gains = FloatArray(active.size) { active[it].gain }
+        val qValues = FloatArray(active.size) { active[it].q }
+        val frequencies = FloatArray(active.size) { active[it].frequencyHz }
+        val types = IntArray(active.size) { active[it].type }
+        target.setPeqBands(gains, frequencies, qValues, types)
     }
 
     /**
@@ -348,16 +509,17 @@ object EqualizerManager {
     fun serializePeqBands(bands: List<ParsedBand>): String? {
         if (bands.isEmpty()) return null
         return bands.joinToString("|") { band ->
-            "%.2f:%.2f:%.2f:%d:%d".format(Locale.US, band.gain, band.q, band.frequencyHz, band.color, band.type)
+            "%.2f:%.2f:%.2f:%d:%d:%d".format(Locale.US, band.gain, band.q, band.frequencyHz,
+                                             band.color, band.type, if (band.enabled) 1 else 0)
         }
     }
 
     /**
-     * Parses the "gain:q:freq|..." string from [EqualizerPreferences] into a list of triples.
+     * Parses a "gain:q:freq[:color[:type[:enabled]]]|..." string into bands. Older strings
+     * without the color, type or enabled fields load with color 0, peaking type and enabled.
      * Malformed segments are silently skipped.
      */
-    private fun loadPeqBandsFromPreferences(): List<ParsedBand> {
-        val raw = EqualizerPreferences.getPeqBandsRaw() ?: return emptyList()
+    fun parsePeqBands(raw: String): List<ParsedBand> {
         return raw.split("|").mapNotNull { segment ->
             val parts = segment.split(":")
             if (parts.size < 3) return@mapNotNull null
@@ -366,7 +528,14 @@ object EqualizerManager {
             val freq = parts[2].toFloatOrNull() ?: return@mapNotNull null
             val color = parts.getOrNull(3)?.toIntOrNull() ?: 0
             val type = parts.getOrNull(4)?.toIntOrNull() ?: 0
-            ParsedBand(gain, q, freq, color, type)
+            val enabled = parts.getOrNull(5)?.toIntOrNull()?.let { it != 0 } ?: true
+            ParsedBand(gain, q, freq, color, type, enabled)
         }
+    }
+
+    /** Parses the saved PEQ bands from [EqualizerPreferences] (see [parsePeqBands]). */
+    private fun loadPeqBandsFromPreferences(): List<ParsedBand> {
+        val raw = EqualizerPreferences.getPeqBandsRaw() ?: return emptyList()
+        return parsePeqBands(raw)
     }
 }

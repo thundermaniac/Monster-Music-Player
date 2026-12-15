@@ -43,6 +43,7 @@ import app.simple.felicity.decorations.highlight.HighlightTextView
 import app.simple.felicity.decorations.popups.SimpleDialog
 import app.simple.felicity.decorations.popups.SimpleSharedImageDialog
 import app.simple.felicity.decorations.utils.TextViewUtils.setStartDrawable
+import app.simple.felicity.dialogs.app.AudioAnalysis.Companion.showAudioAnalysis
 import app.simple.felicity.dialogs.app.AudioInformation.Companion.showAudioInfo
 import app.simple.felicity.dialogs.app.PlaybackInfo.Companion.showPlaybackInfo
 import app.simple.felicity.dialogs.lyrics.Lyrics.Companion.showLyrics
@@ -757,6 +758,10 @@ open class MediaFragment : KeyboardScopedFragment(), MiniPlayerPolicy {
 
                 binding.playbackInfo.setOnClickListener {
                     childFragmentManager.showPlaybackInfo(audio).also { dismiss() }
+                }
+
+                binding.analyzeAudio.setOnClickListener {
+                    childFragmentManager.showAudioAnalysis(audio).also { dismiss() }
                 }
 
                 binding.editMetadata.setOnClickListener {

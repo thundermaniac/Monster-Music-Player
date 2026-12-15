@@ -49,11 +49,14 @@ import kotlin.time.Duration.Companion.milliseconds
 /**
  * Converts an audio path string to a URI that ExoPlayer can open for playback.
  *
- * When the path is already a content:// URI (from a SAF-scanned file), we parse
- * it directly. Otherwise, we wrap it as a file:// URI the old-fashioned way.
+ * When the path is already a content:// URI (from a SAF-scanned file), or an http(s)
+ * internet radio stream imported from a playlist, we parse it directly. Otherwise, we
+ * wrap it as a file:// URI the old-fashioned way.
  */
 private fun String.toPlaybackUri(): Uri {
-    return if (this.startsWith("content://")) {
+    return if (this.startsWith("content://")
+            || this.startsWith("http://", ignoreCase = true)
+            || this.startsWith("https://", ignoreCase = true)) {
         this.toUri()
     } else {
         File(this).toUri()

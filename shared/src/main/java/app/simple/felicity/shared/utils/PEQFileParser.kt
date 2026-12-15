@@ -336,15 +336,19 @@ object PEQFileParser {
 
         // The filter type keyword should be next. Reject unsupported shapes outright.
         val type = tokens.getOrNull(i)?.uppercase() ?: return null
-        val isSupportedType = type.startsWith("PK") || type.startsWith("PEQ") ||
-                type.startsWith("LS") || type.startsWith("HS")
-        if (!isSupportedType) return null
-
+        // Type codes match kPeqType* in dsp-engine.h: 0 peak, 1 low shelf, 2 high shelf,
+        // 3 low-pass, 4 high-pass, 5 band-pass, 6 notch. AP and MODAL filters are skipped.
         val filterType = when {
-            type.startsWith("LS") -> 1
-            type.startsWith("HS") -> 2
-            else -> 0
+            type.startsWith("PK") || type.startsWith("PEQ") -> ParsedBand.TYPE_PEAKING
+            type.startsWith("LS") -> ParsedBand.TYPE_LOW_SHELF
+            type.startsWith("HS") -> ParsedBand.TYPE_HIGH_SHELF
+            type.startsWith("LP") -> ParsedBand.TYPE_LOW_PASS
+            type.startsWith("HP") -> ParsedBand.TYPE_HIGH_PASS
+            type.startsWith("BP") -> ParsedBand.TYPE_BAND_PASS
+            type == "NO" || type.startsWith("NOTCH") -> ParsedBand.TYPE_NOTCH
+            else -> return null
         }
+        val isGainless = filterType >= ParsedBand.TYPE_LOW_PASS
 
         var freq: Float? = null
         var gain: Float? = null
@@ -372,9 +376,11 @@ object PEQFileParser {
         }
 
         val f = freq ?: return null
-        val g = gain ?: return null
-        // Q is optional in some tool outputs; fall back to a neutral value of 1.0.
-        val qVal = q ?: 1.0f
+        // Low-pass, high-pass, band-pass and notch filters have no gain in APO files.
+        val g = gain ?: if (isGainless) 0f else return null
+        // Q is optional in some tool outputs; fall back to a neutral value
+        // (0.707 = Butterworth for pass filters, 1.0 otherwise).
+        val qVal = q ?: if (isGainless) 0.707f else 1.0f
 
         return ParsedBand(g, qVal, f, fallbackBandColor, filterType)
     }

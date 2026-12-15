@@ -1384,6 +1384,13 @@ class MiniPlayer @JvmOverloads constructor(
             )
 
             canvas.drawRect(progressLeft, 0f, fillRight, h, progressFillPaint)
+
+            // Crisp Poweramp-style accent progress line along the bottom edge
+            progressFillPaint.shader = null
+            val lineAlpha = (225 * progressBarAlpha).toInt().coerceIn(0, 255)
+            progressFillPaint.color = Color.argb(lineAlpha, r, g, b)
+            val lineHeight = dp(2.5f)
+            canvas.drawRect(progressLeft, h - lineHeight, fillRight, h, progressFillPaint)
         } else {
             // No fill visible — release any shader so the paint is not left in a dirty state.
             progressFillPaint.shader = null

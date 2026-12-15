@@ -8,6 +8,12 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
 
+    <!-- Optional: lets the audio pipeline dialog read the active Bluetooth codec. -->
+    <uses-permission
+        android:name="android.permission.BLUETOOTH"
+        android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+
     <!-- Declare that this app can act as a USB host, meaning it can talk directly
          to USB accessories (like DACs) plugged into the device's USB port. -->
     <uses-feature
@@ -15,6 +21,12 @@
         android:required="false" />
 
     <application>
+
+        <!-- Android Auto: declares this app as a media app (browse tree is served by
+             FelicityPlayerService's MediaLibrarySession callback). -->
+        <meta-data
+            android:name="com.google.android.gms.car.application"
+            android:resource="@xml/automotive_app_desc" />
 
         <receiver
             android:name="androidx.media3.session.MediaButtonReceiver"

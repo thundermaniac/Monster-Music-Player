@@ -18,6 +18,7 @@ import androidx.core.graphics.withSave
 import app.simple.felicity.decorations.typeface.TypeFace
 import app.simple.felicity.decorations.typeface.TypefaceStyle
 import app.simple.felicity.preferences.AppearancePreferences
+import app.simple.felicity.shared.models.GraphicEqLayout
 import app.simple.felicity.shared.models.ParsedBand
 import app.simple.felicity.shared.utils.ColorUtils.toHalfAlpha
 import app.simple.felicity.shared.utils.ColorUtils.toQuarterAlpha
@@ -56,6 +57,12 @@ class EqualizerWaveView @JvmOverloads constructor(
      * A gain of 0 dB lands exactly on the center horizontal line.
      */
     private var bandGains = FloatArray(BAND_COUNT)
+
+    /**
+     * Peaking filters of the current graphic layout when it is not the 10-band one
+     * (5, 15 or 31 bands). Null for the 10-band layout, which keeps its smooth spline curve.
+     */
+    private var graphicLayoutBands: List<ParsedBand>? = null
 
     /**
      * The paint used to stroke the smooth wave path. Its shader is rebuilt whenever
@@ -176,8 +183,10 @@ class EqualizerWaveView @JvmOverloads constructor(
      * Updates the wave shape to reflect a new set of EQ band gains and triggers a redraw.
      * Call this whenever the displayed preset changes.
      *
-     * @param gains Array of up to 10 gain values in dB. Extra values are ignored;
-     *              missing values default to 0 dB (flat).
+     * @param gains Gain values in dB. An array of 5, 15 or 31 values is drawn as that graphic
+     *              layout (the response of its peaking filters at their fixed frequencies);
+     *              any other size is read as the 10-band layout, where extra values are
+     *              ignored and missing values default to 0 dB (flat).
      */
     fun setGains(gains: FloatArray, animateReveal: Boolean = false) {
         if (animateReveal) {
@@ -185,6 +194,11 @@ class EqualizerWaveView @JvmOverloads constructor(
         }
 
         isPeq = false
+        graphicLayoutBands = if (gains.size != BAND_COUNT && GraphicEqLayout.isSupported(gains.size)) {
+            GraphicEqLayout.toPeakingBands(gains.size, FloatArray(gains.size) { gains[it].coerceIn(DB_MIN, DB_MAX) })
+        } else {
+            null
+        }
         val len = minOf(gains.size, BAND_COUNT)
 
         for (i in 0 until len) {
@@ -216,8 +230,9 @@ class EqualizerWaveView @JvmOverloads constructor(
         }
 
         isPeq = true
-        peqBands = bands
-        bandDelays = FloatArray(bands.size) { (Math.random() * 0.5).toFloat() }
+        // Disabled bands are not played, so they are left out of the curve.
+        peqBands = bands.filter { it.enabled }
+        bandDelays = FloatArray(peqBands.size) { (Math.random() * 0.5).toFloat() }
 
         updateInternalState()
 
@@ -250,6 +265,19 @@ class EqualizerWaveView @JvmOverloads constructor(
                 val log2fRatio = kotlin.math.log2(frequencyHz / BASE_FREQ_HZ)
                 val xFrac = (log2fRatio + 0.5f) / BAND_COUNT
                 currentDots.add(Dot(xFrac, gain, color))
+            }
+        } else if (graphicLayoutBands != null) {
+            // 5, 15 or 31 bands: draw the real response of the layout's peaking filters,
+            // with one dot per band at its own frequency.
+            val layoutBands = graphicLayoutBands!!
+            for (j in 0 until PEQ_CURVE_RESOLUTION) {
+                val xFrac = j.toFloat() / (PEQ_CURVE_RESOLUTION - 1)
+                val frequency = BASE_FREQ_HZ * 2f.pow(xFrac * BAND_COUNT - 0.5f)
+                currentCurve[j] = getPeqResponseAt(frequency, layoutBands)
+            }
+            for (band in layoutBands) {
+                val xFrac = (kotlin.math.log2(band.frequencyHz / BASE_FREQ_HZ) + 0.5f) / BAND_COUNT
+                currentDots.add(Dot(xFrac, band.gain, 0))
             }
         } else {
             for (j in 0 until PEQ_CURVE_RESOLUTION) {
@@ -681,8 +709,11 @@ class EqualizerWaveView @JvmOverloads constructor(
          * Uses the analog prototype response of peaking filters.
          */
         @Suppress("LocalVariableName")
-        private fun getSingleBandResponseAt(frequency: Float, gainDb: Float, qFactor: Float, centerFrequency: Float, type: Int = 0): Float {
-            if (gainDb == 0f || centerFrequency <= 0f) return 0f
+        private fun getSingleBandResponseAt(frequency: Float, gainDb: Float, qFactor: Float, centerFrequency: Float, packedType: Int = 0): Float {
+            // The type packs a filter shape and a channel; the curve only needs the shape.
+            val type = ParsedBand.shapeOf(packedType)
+            val isGainless = type >= ParsedBand.TYPE_LOW_PASS && type <= ParsedBand.TYPE_NOTCH
+            if ((!isGainless && gainDb == 0f) || centerFrequency <= 0f) return 0f
 
             // Use a standard sample rate for visualization
             val sampleRate = 48000f
@@ -724,6 +755,38 @@ class EqualizerWaveView @JvmOverloads constructor(
                     a1 = 2f * ((A - 1f) - (A + 1f) * cosOmega) * a0_inv
                     a2 = ((A + 1f) - (A - 1f) * cosOmega - twoSqrtAAlpha) * a0_inv
                 }
+                ParsedBand.TYPE_LOW_PASS -> {
+                    a0_inv = 1f / (1f + alpha)
+                    b0 = (1f - cosOmega) * 0.5f * a0_inv
+                    b1 = (1f - cosOmega) * a0_inv
+                    b2 = b0
+                    a1 = -2f * cosOmega * a0_inv
+                    a2 = (1f - alpha) * a0_inv
+                }
+                ParsedBand.TYPE_HIGH_PASS -> {
+                    a0_inv = 1f / (1f + alpha)
+                    b0 = (1f + cosOmega) * 0.5f * a0_inv
+                    b1 = -(1f + cosOmega) * a0_inv
+                    b2 = b0
+                    a1 = -2f * cosOmega * a0_inv
+                    a2 = (1f - alpha) * a0_inv
+                }
+                ParsedBand.TYPE_BAND_PASS -> {
+                    a0_inv = 1f / (1f + alpha)
+                    b0 = alpha * a0_inv
+                    b1 = 0f
+                    b2 = -alpha * a0_inv
+                    a1 = -2f * cosOmega * a0_inv
+                    a2 = (1f - alpha) * a0_inv
+                }
+                ParsedBand.TYPE_NOTCH -> {
+                    a0_inv = 1f / (1f + alpha)
+                    b0 = a0_inv
+                    b1 = -2f * cosOmega * a0_inv
+                    b2 = a0_inv
+                    a1 = -2f * cosOmega * a0_inv
+                    a2 = (1f - alpha) * a0_inv
+                }
                 else -> { // Peaking
                     a0_inv = 1f / (1f + alpha / A)
                     b0 = (1f + alpha * A) * a0_inv
@@ -746,7 +809,8 @@ class EqualizerWaveView @JvmOverloads constructor(
             val denImag = a1 * sinW + a2 * sin2W
 
             val magSq = (numReal * numReal + numImag * numImag) / (denReal * denReal + denImag * denImag)
-            return 10f * kotlin.math.log10(magSq)
+            // Clamp so a notch or pass-filter stopband can't send the curve to -infinity.
+            return 10f * kotlin.math.log10(magSq.coerceAtLeast(1e-6f))
         }
 
         /**
@@ -755,7 +819,8 @@ class EqualizerWaveView @JvmOverloads constructor(
         private fun getPeqResponseAt(frequency: Float, bands: List<ParsedBand>): Float {
             var totalGainDb = 0f
 
-            for ((gainDb, qFactor, centerFrequency, _, type) in bands) {
+            for ((gainDb, qFactor, centerFrequency, _, type, enabled) in bands) {
+                if (!enabled) continue
                 totalGainDb += getSingleBandResponseAt(frequency, gainDb, qFactor, centerFrequency, type)
             }
 

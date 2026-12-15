@@ -6,11 +6,40 @@
     android:clipChildren="false"
     android:clipToPadding="false">
 
-    <!--
-        Vertical guideline placed at 40% of the screen width.
-        This marks the left boundary for the right-side content and the waveform seekbar,
-        creating the fading overlap zone between the pager (0–60%) and the seekbar (40–100%).
-    -->
+    <ImageView
+        android:id="@+id/backdrop_back"
+        android:layout_width="0dp"
+        android:layout_height="0dp"
+        android:focusable="false"
+        android:importantForAccessibility="no"
+        android:scaleType="centerCrop"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toTopOf="parent" />
+
+    <ImageView
+        android:id="@+id/backdrop_front"
+        android:layout_width="0dp"
+        android:layout_height="0dp"
+        android:focusable="false"
+        android:importantForAccessibility="no"
+        android:scaleType="centerCrop"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toTopOf="parent" />
+
+    <View
+        android:id="@+id/backdrop_scrim"
+        android:layout_width="0dp"
+        android:layout_height="0dp"
+        android:importantForAccessibility="no"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toTopOf="parent" />
+
     <androidx.constraintlayout.widget.Guideline
         android:id="@+id/guideline_40"
         android:layout_width="wrap_content"
@@ -18,10 +47,6 @@
         android:orientation="vertical"
         app:layout_constraintGuide_percent="0.5" />
 
-    <!--
-        Pager occupies 60% of the total screen width starting from the left edge.
-        The left-to-right fade combined with the overlapping seekbar creates the fading effect.
-    -->
     <app.simple.felicity.decorations.pager.FelicityPager
         android:id="@+id/pager"
         android:layout_width="0dp"
@@ -45,7 +70,8 @@
         app:layout_constraintBottom_toBottomOf="parent"
         app:layout_constraintEnd_toStartOf="@+id/right_content"
         app:layout_constraintTop_toTopOf="parent"
-        app:navigationPaddingRequired="false">
+        app:navigationPaddingRequired="false"
+        app:statusPaddingRequired="true">
 
         <app.simple.felicity.decorations.views.FavoriteButton
             android:id="@+id/favorite"
@@ -95,17 +121,13 @@
             android:id="@+id/menu"
             android:layout_width="@dimen/button_size"
             android:layout_height="0dp"
-            android:layout_weight="1"
             android:layout_marginBottom="@dimen/padding_15"
+            android:layout_weight="1"
             android:src="@drawable/ic_more_vert"
             app:buttonTintType="regular" />
 
     </app.simple.felicity.decorations.padding.NonThemePaddingAwareLinearLayout>
 
-    <!--
-        Visualizer spans the pager area, starting just after the vertical menu strip
-        and ending at the pager's right edge (60% of screen width).
-    -->
     <app.simple.felicity.decorations.views.FelicityVisualizer
         android:id="@+id/visualizer"
         android:layout_width="0dp"
@@ -118,18 +140,12 @@
         app:vizDirection="left_to_right"
         app:vizMaxRenderHeight="0.45" />
 
-    <!--
-        Right-side content container spanning from the 40% guideline to the right edge
-        of the screen (60% of total width). The waveform seekbar inside this container
-        uses match_parent width, which inherently makes it 60% of the screen width
-        aligned to the right — overlapping the faded portion of the pager.
-    -->
     <app.simple.felicity.decorations.padding.NonThemePaddingAwareLinearLayout
         android:id="@+id/right_content"
         android:layout_width="0dp"
         android:layout_height="0dp"
-        android:orientation="vertical"
         android:clipChildren="false"
+        android:orientation="vertical"
         app:layout_constraintBottom_toBottomOf="parent"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toEndOf="@id/guideline_40"
@@ -141,22 +157,91 @@
             android:layout_width="match_parent"
             android:layout_height="0dp"
             android:layout_weight="1"
-            android:gravity="bottom"
             android:orientation="vertical">
 
-            <app.simple.felicity.decorations.lrc.view.LrcLineView
-                android:id="@+id/lrc"
-                android:layout_margin="@dimen/padding_15"
+            <!-- Top Bar: Dismiss, View Mode, Audio Format -->
+            <androidx.constraintlayout.widget.ConstraintLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginHorizontal="@dimen/padding_12"
+                android:layout_marginTop="@dimen/padding_5">
+
+                <app.simple.felicity.decorations.ripple.DynamicRippleImageButton
+                    android:id="@+id/back_button"
+                    android:layout_width="@dimen/min_touch_target_size"
+                    android:layout_height="@dimen/min_touch_target_size"
+                    android:contentDescription="@string/close"
+                    android:rotation="-90"
+                    android:src="@drawable/ic_arrow_back"
+                    app:buttonTintType="regular"
+                    app:layout_constraintBottom_toBottomOf="parent"
+                    app:layout_constraintStart_toStartOf="parent"
+                    app:layout_constraintTop_toTopOf="parent" />
+
+                <app.simple.felicity.decorations.highlight.HighlightTextView
+                    android:id="@+id/artwork_mode_badge"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="@dimen/padding_5"
+                    android:gravity="center"
+                    android:paddingHorizontal="@dimen/padding_10"
+                    android:paddingVertical="@dimen/padding_5"
+                    android:text="@string/view_artwork"
+                    android:textSize="@dimen/text_size_12"
+                    app:appFontStyle="bold"
+                    app:highlightMode="flat"
+                    app:layout_constraintBottom_toBottomOf="parent"
+                    app:layout_constraintStart_toEndOf="@id/back_button"
+                    app:layout_constraintTop_toTopOf="parent"
+                    app:textColorStyle="secondary" />
+
+                <app.simple.felicity.decorations.highlight.HighlightTextView
+                    android:id="@+id/pcm_info"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="@dimen/padding_8"
+                    android:ellipsize="marquee"
+                    android:gravity="center"
+                    android:marqueeRepeatLimit="marquee_forever"
+                    android:maxLines="1"
+                    android:maxWidth="210dp"
+                    android:minWidth="56dp"
+                    android:paddingHorizontal="@dimen/padding_10"
+                    android:paddingVertical="@dimen/padding_5"
+                    android:singleLine="true"
+                    android:textSize="@dimen/text_size_12"
+                    app:appFontStyle="bold"
+                    app:highlightMode="outline"
+                    app:layout_constrainedWidth="true"
+                    app:layout_constraintBottom_toBottomOf="parent"
+                    app:layout_constraintEnd_toEndOf="parent"
+                    app:layout_constraintHorizontal_bias="1"
+                    app:layout_constraintStart_toEndOf="@id/artwork_mode_badge"
+                    app:layout_constraintTop_toTopOf="parent"
+                    app:textColorStyle="primary" />
+
+            </androidx.constraintlayout.widget.ConstraintLayout>
+
+            <FrameLayout
                 android:layout_width="match_parent"
                 android:layout_height="0dp"
-                android:layout_weight="1" />
+                android:layout_weight="1">
+
+                <app.simple.felicity.decorations.lrc.view.LrcLineView
+                    android:id="@+id/lrc"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_gravity="bottom"
+                    android:layout_margin="@dimen/padding_10" />
+
+            </FrameLayout>
 
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_gravity="bottom|end"
                 android:layout_marginHorizontal="@dimen/padding_15"
                 android:layout_marginBottom="@dimen/padding_5"
+                android:gravity="center"
                 android:orientation="horizontal">
 
                 <app.simple.felicity.decorations.highlight.HighlightTextView
@@ -164,9 +249,9 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_gravity="center_vertical"
+                    android:drawablePadding="@dimen/padding_5"
                     android:paddingHorizontal="@dimen/padding_10"
                     android:paddingVertical="@dimen/padding_5"
-                    android:drawablePadding="@dimen/padding_5"
                     app:appFontStyle="bold"
                     app:drawableStartCompat="@drawable/ic_queue_16dp"
                     app:drawableTintStyle="accent"
@@ -179,37 +264,14 @@
                     android:layout_height="wrap_content"
                     android:layout_gravity="center_vertical"
                     android:layout_marginStart="@dimen/padding_5"
-                    android:paddingVertical="@dimen/padding_5"
+                    android:drawablePadding="@dimen/padding_5"
                     android:paddingHorizontal="@dimen/padding_10"
+                    android:paddingVertical="@dimen/padding_5"
                     android:text="@string/shuffle"
                     app:appFontStyle="bold"
+                    app:drawableStartCompat="@drawable/ic_shuffle_16dp"
+                    app:drawableTintStyle="accent"
                     app:highlightMode="auto"
-                    app:textColorStyle="primary" />
-
-                <Space
-                    android:layout_width="0dp"
-                    android:layout_height="match_parent"
-                    android:layout_weight="1"
-                    android:minWidth="@dimen/padding_5" />
-
-                <app.simple.felicity.decorations.highlight.HighlightTextView
-                    android:id="@+id/pcm_info"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_gravity="center_vertical"
-                    android:layout_marginVertical="@dimen/padding_10"
-                    android:ellipsize="marquee"
-                    android:gravity="center"
-                    android:marqueeRepeatLimit="marquee_forever"
-                    android:minWidth="100dp"
-                    android:maxLines="1"
-                    android:maxWidth="100dp"
-                    android:paddingHorizontal="@dimen/padding_10"
-                    android:paddingVertical="@dimen/padding_1"
-                    android:singleLine="true"
-                    android:textSize="@dimen/text_size_12"
-                    app:appFontStyle="bold"
-                    app:highlightMode="outline"
                     app:textColorStyle="primary" />
 
             </LinearLayout>
@@ -219,15 +281,15 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_gravity="center_vertical"
-                android:layout_marginBottom="1dp"
                 android:layout_marginHorizontal="@dimen/padding_15"
+                android:layout_marginBottom="1dp"
                 android:ellipsize="marquee"
                 android:gravity="center_horizontal"
                 android:marqueeRepeatLimit="marquee_forever"
                 android:scrollHorizontally="true"
                 android:singleLine="true"
                 android:text="@string/not_available"
-                android:textSize="@dimen/text_size_18"
+                android:textSize="@dimen/text_size_22"
                 android:transitionName="album_name"
                 app:appFontStyle="black"
                 app:textColorStyle="primary" />
@@ -238,15 +300,15 @@
                 android:layout_height="wrap_content"
                 android:layout_gravity="center_vertical"
                 android:layout_marginHorizontal="@dimen/padding_15"
+                android:layout_marginTop="@dimen/gap"
                 android:ellipsize="marquee"
                 android:gravity="center_horizontal"
                 android:marqueeRepeatLimit="marquee_forever"
-                android:layout_marginTop="@dimen/gap"
                 android:scrollHorizontally="true"
                 android:singleLine="true"
                 android:textSize="@dimen/text_size_14"
-                app:appFontStyle="regular"
-                app:textColorStyle="secondary" />
+                app:appFontStyle="bold"
+                app:textColorStyle="accent" />
 
             <app.simple.felicity.decorations.ripple.DynamicRippleTextView
                 android:id="@+id/album"
@@ -254,23 +316,18 @@
                 android:layout_height="wrap_content"
                 android:layout_gravity="center_vertical"
                 android:layout_marginHorizontal="@dimen/padding_15"
+                android:layout_marginTop="@dimen/gap"
                 android:ellipsize="marquee"
                 android:gravity="center_horizontal"
                 android:marqueeRepeatLimit="marquee_forever"
-                android:layout_marginTop="@dimen/gap"
                 android:scrollHorizontally="true"
                 android:singleLine="true"
-                android:textSize="@dimen/text_size_14"
+                android:textSize="@dimen/text_size_12"
                 app:appFontStyle="regular"
                 app:textColorStyle="secondary" />
 
         </LinearLayout>
 
-        <!--
-            The seekbar spans the full width of this right-side container,
-            which is 60% of the total screen width (from the 40% guideline to the
-            right edge), naturally creating the 60%-from-right overlap effect.
-            -->
         <app.simple.felicity.decorations.views.FlexStackLayout
             android:id="@+id/seekbar_container"
             android:layout_width="match_parent"
@@ -280,8 +337,8 @@
             <app.simple.felicity.decorations.seekbars.WaveformSeekbar
                 android:id="@+id/seekbar"
                 android:layout_width="match_parent"
-                android:layout_height="150dp"
-                app:wsbBarWidth="7dp"
+                android:layout_height="120dp"
+                app:wsbBarWidth="6dp"
                 app:wsbLabelEdgeMargin="@dimen/padding_20"
                 app:wsbLabelGravity="center"
                 app:wsbLabelHighlightMode="both"
@@ -291,10 +348,10 @@
                 android:id="@+id/linearLayout2"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginBottom="@dimen/padding_15"
                 android:layout_marginHorizontal="@dimen/padding_10"
-                android:clipToPadding="false"
+                android:layout_marginBottom="@dimen/padding_15"
                 android:clipChildren="false"
+                android:clipToPadding="false"
                 android:orientation="horizontal"
                 app:navigationPaddingRequired="true"
                 app:statusPaddingRequired="false">

@@ -35,6 +35,7 @@ object FileConstants {
             "aif" to "Audio Interchange File Format",
             "aifc" to "Audio Interchange File Format",
             "ape" to "Monkey's Audio",
+            "tak" to "Tom's lossless Audio Kompressor",
 
             // Mobile / Speech / Telephony Formats
             "amr" to "Adaptive Multi-Rate Audio Codec",
@@ -82,6 +83,7 @@ object FileConstants {
             "alac" to "audio/mp4",
             "opus" to "audio/opus",
             "ape" to "audio/x-ape",
+            "tak" to "audio/x-tak",
             "dsf" to "audio/x-dsf",
             "dff" to "audio/x-dff"
     )

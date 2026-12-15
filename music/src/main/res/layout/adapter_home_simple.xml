@@ -11,11 +11,11 @@
         android:layout_width="@dimen/icon_size_50"
         android:layout_height="@dimen/icon_size_50"
         android:layout_gravity="center_vertical"
-        android:padding="@dimen/padding_10"
+        android:padding="@dimen/padding_12"
         android:src="@drawable/ic_song"
-        app:highlightMode="outline"
-        app:useAccentColor="true"
-        app:tintType="accent" />
+        app:highlightMode="flat"
+        app:tintType="accent"
+        app:useAccentColor="false" />
 
     <app.simple.felicity.decorations.typeface.TypeFaceTextView
         android:id="@+id/title"
@@ -24,8 +24,8 @@
         android:layout_gravity="center_vertical"
         android:layout_marginStart="@dimen/padding_15"
         android:layout_weight="1"
-        android:textSize="@dimen/text_size_18"
-        app:appFontStyle="regular"
+        android:textSize="@dimen/text_size_16"
+        app:appFontStyle="bold"
         app:textColorStyle="primary" />
 
 

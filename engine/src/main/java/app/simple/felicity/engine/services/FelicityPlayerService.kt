@@ -51,17 +51,20 @@ import app.simple.felicity.engine.managers.AudioProcessorManager
 import app.simple.felicity.engine.managers.CrossfadePlayerManager
 import app.simple.felicity.engine.managers.EqualizerManager
 import app.simple.felicity.engine.managers.MediaPlaybackManager
+import app.simple.felicity.engine.managers.OutputProfileManager
 import app.simple.felicity.engine.managers.PlaybackStateManager
 import app.simple.felicity.engine.managers.VisualizerManager
 import app.simple.felicity.engine.model.AudioPipelineSnapshot
 import app.simple.felicity.engine.notifications.PlaybackErrorNotifier
 import app.simple.felicity.engine.usb.UsbDacDriver
+import app.simple.felicity.engine.utils.BluetoothCodecReader
 import app.simple.felicity.engine.usb.UsbDacManager
 import app.simple.felicity.manager.SharedPreferences.initRegisterSharedPreferenceChangeListener
 import app.simple.felicity.manager.SharedPreferences.unregisterSharedPreferenceChangeListener
 import app.simple.felicity.preferences.AppearancePreferences
 import app.simple.felicity.preferences.AudioPreferences
 import app.simple.felicity.preferences.EqualizerPreferences
+import app.simple.felicity.preferences.OutputProfilePreferences
 import app.simple.felicity.preferences.PlayerPreferences
 import app.simple.felicity.preferences.ShufflePreferences
 import app.simple.felicity.preferences.UserInterfacePreferences
@@ -89,9 +92,12 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
+import java.util.Locale
+import kotlin.math.log10
 import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.time.Duration.Companion.milliseconds
+import app.simple.felicity.engine.managers.EffectsManager
 
 /**
  * Service responsible for managing audio playback using ExoPlayer with dynamic decoder switching support.
@@ -270,6 +276,8 @@ class FelicityPlayerService : MediaLibraryService(), SharedPreferences.OnSharedP
         // Wire the native DSP processor into EqualizerManager so gain, preamp, and enable
         // changes driven by the UI are forwarded to the live audio pipeline immediately.
         EqualizerManager.attachProcessor(audioProcessorManager.nativeDspProcessor)
+        // Spatial Audio, Bass Enhance, Clarity, Loudness and Volume Leveler settings.
+        EffectsManager.attach(audioProcessorManager.nativeDspProcessor)
 
         // Initialize the RenderersFactory once.
         renderersFactory = object : DefaultRenderersFactory(this) {
@@ -294,6 +302,8 @@ class FelicityPlayerService : MediaLibraryService(), SharedPreferences.OnSharedP
                         EqualizerPreferences.getReverbDamp(),
                         EqualizerPreferences.getReverbSize()
                 )
+                // Mono, limiter and dither run at the end of the native DSP chain.
+                audioProcessorManager.applyOutputStages()
 
                 // Build the processor array dynamically
                 val processors = mutableListOf<AudioProcessor>()
@@ -414,8 +424,11 @@ class FelicityPlayerService : MediaLibraryService(), SharedPreferences.OnSharedP
         // Detect the current output device and subscribe to future device changes so the
         // snapshot is refreshed whenever headphones or a BT device is connected / disconnected.
         currentOutputDevice = detectActiveOutputDevice()
+        OutputProfileManager.onOutputDeviceChanged(currentOutputDevice)
         val audioManager = getSystemService(AUDIO_SERVICE) as AudioManager
         audioManager.registerAudioDeviceCallback(audioDeviceCallback, Handler(Looper.getMainLooper()))
+        // Best-effort Bluetooth codec readout for the pipeline dialog; refresh once the proxy binds.
+        BluetoothCodecReader.start(this) { buildAndPushSnapshot() }
 
         // Respond to on-demand snapshot requests emitted by the UI (e.g., AudioPipelineDialog
         // opening). The collect runs on the main dispatcher so player APIs are safe to call.
@@ -1329,12 +1342,14 @@ class FelicityPlayerService : MediaLibraryService(), SharedPreferences.OnSharedP
 
         override fun onAudioDevicesAdded(addedDevices: Array<AudioDeviceInfo>) {
             currentOutputDevice = detectActiveOutputDevice()
+            OutputProfileManager.onOutputDeviceChanged(currentOutputDevice)
             Log.d(TAG, "Audio device added: ${addedDevices.firstOrNull()?.productName}")
             buildAndPushSnapshot()
         }
 
         override fun onAudioDevicesRemoved(removedDevices: Array<AudioDeviceInfo>) {
             currentOutputDevice = detectActiveOutputDevice()
+            OutputProfileManager.onOutputDeviceChanged(currentOutputDevice)
             Log.d(TAG, "Audio device removed: ${removedDevices.firstOrNull()?.productName}")
             buildAndPushSnapshot()
         }
@@ -1351,6 +1366,7 @@ class FelicityPlayerService : MediaLibraryService(), SharedPreferences.OnSharedP
     private val usbDacManagerListener = object : UsbDacManager.Listener {
         override fun onUsbDacAttached(sampleRate: Int, channelCount: Int) {
             currentOutputDevice = detectActiveOutputDevice()
+            OutputProfileManager.onOutputDeviceChanged(currentOutputDevice)
             Log.i(TAG, "USB DAC stream active — rebuilding pipeline snapshot " +
                     "(DAC negotiated at $sampleRate Hz / $channelCount ch)")
             buildAndPushSnapshot()
@@ -1358,6 +1374,7 @@ class FelicityPlayerService : MediaLibraryService(), SharedPreferences.OnSharedP
 
         override fun onUsbDacDetached() {
             currentOutputDevice = detectActiveOutputDevice()
+            OutputProfileManager.onOutputDeviceChanged(currentOutputDevice)
             Log.i(TAG, "USB DAC stream stopped — reverting pipeline snapshot")
             buildAndPushSnapshot()
         }
@@ -1395,6 +1412,17 @@ class FelicityPlayerService : MediaLibraryService(), SharedPreferences.OnSharedP
             AudioPreferences.SKIP_SILENCE -> {
                 setSilenceState()
                 Log.d(TAG, "Skip silence preference changed to: ${AudioPreferences.isSkipSilenceEnabled()} (Note: Skip silence is currently disabled for all modes)")
+            }
+            OutputProfilePreferences.PER_OUTPUT_PROFILES -> {
+                Log.d(TAG, "Per-output profiles changed to: ${OutputProfilePreferences.isPerOutputProfilesEnabled()}")
+                OutputProfileManager.onFeatureToggled(currentOutputDevice ?: detectActiveOutputDevice())
+            }
+            AudioPreferences.MONO_OUTPUT,
+            AudioPreferences.CROSSFEED,
+            AudioPreferences.OUTPUT_LIMITER,
+            AudioPreferences.DITHER -> {
+                Log.d(TAG, "Output stage preference changed: $key")
+                audioProcessorManager.applyOutputStages()
             }
             AudioPreferences.IS_STEREO_DOWNMIX_FORCED -> {
                 val enabled = AudioPreferences.isStereoDownmixForced()
@@ -1461,6 +1489,8 @@ class FelicityPlayerService : MediaLibraryService(), SharedPreferences.OnSharedP
                 val enabled = EqualizerPreferences.isNightModeEnabled()
                 Log.d(TAG, "Night mode preference changed to: $enabled")
                 applyNightModeToProcessor(enabled)
+                // Dither depends on night mode being off.
+                audioProcessorManager.applyOutputStages()
             }
             EqualizerPreferences.EQ_ENABLED -> {
                 val enabled = EqualizerPreferences.isEqEnabled()
@@ -1549,6 +1579,7 @@ class FelicityPlayerService : MediaLibraryService(), SharedPreferences.OnSharedP
         // Unregister the audio-device-change callback so no stale reference is held after teardown.
         val audioManager = getSystemService(AUDIO_SERVICE) as AudioManager
         audioManager.unregisterAudioDeviceCallback(audioDeviceCallback)
+        BluetoothCodecReader.stop()
 
         // Clear the snapshot so observers know the pipeline is no longer active.
         AudioPipelineManager.updateSnapshot(null)
@@ -1556,6 +1587,7 @@ class FelicityPlayerService : MediaLibraryService(), SharedPreferences.OnSharedP
         // Detach the equalizer processor reference before releasing the player so the
         // manager does not hold a stale reference after teardown.
         EqualizerManager.detachProcessor()
+        EffectsManager.detach()
 
         // Clear the visualizer processor reference so no stale direct-output connection
         // remains after the service has been destroyed.
@@ -1882,7 +1914,9 @@ class FelicityPlayerService : MediaLibraryService(), SharedPreferences.OnSharedP
                 deviceName = deviceName,
                 deviceBitDepthIn = deviceBitDepthIn,
                 deviceBitDepthOut = deviceBitDepthOut,
-                deviceSampleRate = deviceSampleRate
+                deviceSampleRate = deviceSampleRate,
+                outputConnection = describeOutputConnection(outputDevice, outputSampleRate),
+                signalMeters = describeSignalMeters()
         )
 
         AudioPipelineManager.updateSnapshot(snapshot)
@@ -1981,6 +2015,56 @@ class FelicityPlayerService : MediaLibraryService(), SharedPreferences.OnSharedP
     }
 
     /**
+     * Reads the native DSP signal meters (they reset on every read) and formats them for the
+     * Audio Info screen. Returns an empty string before any audio has been processed.
+     */
+    private fun describeSignalMeters(): String {
+        val m = audioProcessorManager.nativeDspProcessor.readMeters() ?: return ""
+        if (m[0] <= 0f && m[2] <= 0f) return ""
+        fun db(linear: Float): String =
+            if (linear <= 0f) "-inf" else String.format(Locale.US, "%.1f", 20f * log10(linear))
+        val headroom = if (m[1] > 0f) String.format(Locale.US, "%.1f", -20f * log10(m[1])) else "-"
+        val parts = mutableListOf(
+                "Peak in ${db(m[0])} dBFS",
+                "Peak out ${db(m[2])} dBFS",
+                "Headroom $headroom dB",
+                "Clipped ${m[3].toLong()}"
+        )
+        if (AudioPreferences.isOutputLimiterEnabled()) {
+            parts.add("Limiter ${db(m[4])} dB")
+        }
+        return parts.joinToString(" · ")
+    }
+
+    /**
+     * Human-readable output transport for the pipeline dialog. For Bluetooth it tries to read
+     * the active codec; when that is blocked it falls back to "Bluetooth" plus the rate we
+     * hand to the audio stack.
+     */
+    private fun describeOutputConnection(device: AudioDeviceInfo?, outputSampleRate: Int): String {
+        return when (OutputProfileManager.categoryOf(device)) {
+            OutputProfilePreferences.CATEGORY_BLUETOOTH -> {
+                val codec = BluetoothCodecReader.readCodec(this)
+                if (codec != null) {
+                    buildList {
+                        add("Bluetooth")
+                        add(codec.codec)
+                        if (codec.sampleRateHz > 0) add("${codec.sampleRateHz} Hz")
+                        if (codec.bitsPerSample > 0) add("${codec.bitsPerSample}-bit")
+                    }.joinToString(" · ")
+                } else if (outputSampleRate > 0) {
+                    "Bluetooth · $outputSampleRate Hz"
+                } else {
+                    "Bluetooth"
+                }
+            }
+            OutputProfilePreferences.CATEGORY_USB_DAC -> "USB DAC"
+            OutputProfilePreferences.CATEGORY_WIRED -> "Wired"
+            else -> "Speaker"
+        }
+    }
+
+    /**
      * Selects the highest-priority active audio output device from the system device list.
      *
      * Priority order: USB headset / USB device → Bluetooth A2DP → Bluetooth SCO →
@@ -2004,7 +2088,9 @@ class FelicityPlayerService : MediaLibraryService(), SharedPreferences.OnSharedP
     private fun outputDevicePriority(type: Int): Int = when (type) {
         AudioDeviceInfo.TYPE_USB_DEVICE,
         AudioDeviceInfo.TYPE_USB_HEADSET -> 100
-        AudioDeviceInfo.TYPE_BLUETOOTH_A2DP -> 80
+        AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+        AudioDeviceInfo.TYPE_BLE_HEADSET,
+        AudioDeviceInfo.TYPE_BLE_SPEAKER -> 80
         AudioDeviceInfo.TYPE_BLUETOOTH_SCO -> 75
         AudioDeviceInfo.TYPE_WIRED_HEADSET -> 60
         AudioDeviceInfo.TYPE_WIRED_HEADPHONES -> 55

@@ -42,6 +42,7 @@ import app.simple.felicity.shared.utils.ViewUtils.visible
 import app.simple.felicity.shared.utils.WindowUtil.applyLandscapeNavBarPadding
 import app.simple.felicity.ui.pages.AlbumPage
 import app.simple.felicity.ui.pages.ArtistPage
+import app.simple.felicity.ui.panels.Equalizer
 import app.simple.felicity.ui.panels.MixPanel
 import app.simple.felicity.ui.panels.PlayingQueue
 import app.simple.felicity.viewmodels.panels.BaseHomeViewModel.LibraryStats
@@ -125,6 +126,10 @@ class Dashboard : BaseHomeFragment() {
 
         binding.settings.setOnClickListener {
             openPreferencesPanel()
+        }
+
+        binding.equalizer.setOnClickListener {
+            openFragment(Equalizer.newInstance(), Equalizer.TAG)
         }
 
         binding.refreshMixes.setOnClickListener {

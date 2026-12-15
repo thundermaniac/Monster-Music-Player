@@ -4,6 +4,7 @@ import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
 import java.nio.ByteBuffer
+import kotlin.math.roundToInt
 
 /**
  * Utility functions for reading and writing PCM audio samples as normalized floats,
@@ -72,17 +73,20 @@ internal object PcmUtils {
      *  - 24-bit → multiply by 8388607 and clamp to [-8388608, 8388607]
      *  - 32-bit → multiply by 2147483647 and clamp to [Int.MIN_VALUE, Int.MAX_VALUE]
      *
+     * 16-bit and 24-bit values are rounded to the nearest step (not truncated toward zero),
+     * which keeps quantization even around zero so dither works as intended.
+     *
      * [C.ENCODING_PCM_FLOAT] is written as-is without clamping.
      */
     fun writeFloat(buffer: ByteBuffer, sample: Float, encoding: Int) {
         when (encoding) {
             C.ENCODING_PCM_16BIT -> buffer.putShort(
-                    (sample * 32767f).coerceIn(-32768f, 32767f).toInt().toShort()
+                    (sample * 32767f).coerceIn(-32768f, 32767f).roundToInt().toShort()
             )
             C.ENCODING_PCM_FLOAT -> buffer.putFloat(sample)
             C.ENCODING_PCM_24BIT -> writeInt24(
                     buffer,
-                    (sample * 8388607f).coerceIn(-8388608f, 8388607f).toInt()
+                    (sample * 8388607f).coerceIn(-8388608f, 8388607f).roundToInt()
             )
             C.ENCODING_PCM_32BIT -> buffer.putInt(
                     (sample.toDouble() * 2147483647.0)

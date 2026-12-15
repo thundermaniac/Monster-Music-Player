@@ -8,12 +8,23 @@
 /**
  * Streaming windowed-sinc (Kaiser) resampler for interleaved float audio.
  *
+ * The design follows the same idea as SoX's high-quality resampler: the user picks a passband
+ * edge ("cutoff", e.g. 0.97 = 97% of the lower Nyquist frequency) and a quality level that sets
+ * the stopband attenuation (80 / 100 / 120 / 150 dB). The filter length and Kaiser beta are then
+ * derived from those, and taps are accumulated in 64-bit double so the very-high setting is not
+ * limited by float rounding.
+ *
  * The filter needs [filterLen / 2] frames of lookahead, so output lags the input by that many
  * input frames; the unconsumed tail of each block is carried over in an internal history buffer.
  */
 class NativeResampler {
 public:
-    NativeResampler(int srcRate, int dstRate, int channels, int quality);
+    /**
+     * @param quality One of 16 (fast, 80 dB), 32 (standard, 100 dB), 64 (high, 120 dB) or
+     *                128 (very high, 150 dB). Other values fall back to standard.
+     * @param cutoff  Passband edge as a fraction of the lower Nyquist frequency, 0.80..0.995.
+     */
+    NativeResampler(int srcRate, int dstRate, int channels, int quality, float cutoff);
 
     ~NativeResampler() = default;
 
@@ -31,14 +42,16 @@ private:
     int dstRate;
     int channels;
     int quality;
+    double cutoff;
+    double attenuationDb;
 
     int filterLen;
     int oversample;
     std::vector<float> filterCoeffs;
 
     std::vector<float> history;
-    std::vector<float> sumA;
-    std::vector<float> sumB;
+    std::vector<double> sumA;
+    std::vector<double> sumB;
 
     double timePos;
     double timeStep;

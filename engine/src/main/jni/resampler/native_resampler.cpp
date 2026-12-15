@@ -11,31 +11,54 @@
 static double besselI0(double x) {
     double sum = 1.0;
     double d = 1.0;
-    for (int i = 1; i <= 50; ++i) {
+    for (int i = 1; i <= 200; ++i) {
         d *= x / (2.0 * i);
         sum += d * d;
-        if (d * d < 1e-14 * sum) break;
+        if (d * d < 1e-17 * sum) break;
     }
     return sum;
 }
 
-NativeResampler::NativeResampler(int srcRate, int dstRate, int channels, int quality)
+/** Longest filter allowed, in input frames, to bound CPU and memory on extreme downsampling. */
+static constexpr int kMaxFilterLen = 4096;
+
+/** Cap on the coefficient table size (floats); oversampling is lowered to stay under it. */
+static constexpr int kMaxCoeffs = 4 * 1024 * 1024;
+
+NativeResampler::NativeResampler(int srcRate, int dstRate, int channels, int quality, float cutoff)
         : srcRate(srcRate), dstRate(dstRate), channels(std::max(1, channels)), quality(quality),
           timePos(0.0) {
     timeStep = (double) srcRate / dstRate;
 
-    // Taps are counted in input frames; when downsampling the kernel is stretched by 1/scale so
-    // the number of zero crossings (and thus the stopband quality) is preserved.
-    double scale = std::min(1.0, (double) dstRate / srcRate);
-    int base = quality > 0 ? quality : 32;
-    filterLen = (int) std::ceil(base / scale);
-    filterLen = std::max(8, filterLen + (filterLen & 1));
-    oversample = 128;
+    switch (quality) {
+        case 16: attenuationDb = 80.0; break;
+        case 64: attenuationDb = 120.0; break;
+        case 128: attenuationDb = 150.0; break;
+        default: attenuationDb = 100.0; break;
+    }
+    this->cutoff = std::min(0.995, std::max(0.80, (double) cutoff));
+
+    // Taps are counted in input frames. The transition band runs from the passband edge
+    // (cutoff) to the lower Nyquist frequency; scale < 1 when downsampling narrows it in
+    // input-sample terms, which lengthens the filter automatically.
+    const double scale = std::min(1.0, (double) dstRate / srcRate);
+    const double transition = M_PI * (1.0 - this->cutoff) * scale; // rad/sample
+    // Kaiser's length estimate: N = (A - 8) / (2.285 * dw).
+    int len = (int) std::ceil((attenuationDb - 8.0) / (2.285 * transition));
+    len = std::max(8, std::min(kMaxFilterLen, len));
+    filterLen = len + (len & 1);
+
+    // Coefficients are linearly interpolated between table points, so finer tables are
+    // needed for deeper stopbands. Lower the oversampling if the table would get too big.
+    oversample = attenuationDb >= 140.0 ? 1024 : (attenuationDb >= 110.0 ? 512 : 256);
+    while (oversample > 64 && (long) filterLen * oversample > kMaxCoeffs) {
+        oversample /= 2;
+    }
     buildFilter();
 
     history.assign((filterLen - 1) * this->channels, 0.0f);
-    sumA.assign(this->channels, 0.0f);
-    sumB.assign(this->channels, 0.0f);
+    sumA.assign(this->channels, 0.0);
+    sumB.assign(this->channels, 0.0);
 }
 
 void NativeResampler::buildFilter() {
@@ -44,13 +67,16 @@ void NativeResampler::buildFilter() {
     // Two extra entries so the linear interpolation of the last tap stays in range.
     filterCoeffs.assign(numCoeffs + 2, 0.0f);
 
-    double beta = 9.0; // Kaiser window beta for ~90dB stopband attenuation
-    double i0Beta = besselI0(beta);
+    // Kaiser beta for the requested stopband attenuation (Kaiser's formula, A > 50 dB).
+    const double beta = 0.1102 * (attenuationDb - 8.7);
+    const double i0Beta = besselI0(beta);
+    // The -6 dB point of a windowed sinc sits in the middle of the transition band.
+    const double fc = scale * (1.0 + cutoff) * 0.5;
     int halfLen = numCoeffs / 2;
 
     for (int i = 0; i <= numCoeffs; ++i) {
         double x = (double) (i - halfLen) / oversample;
-        double arg = M_PI * x * scale;
+        double arg = M_PI * x * fc;
 
         double sinc = (arg == 0.0) ? 1.0 : std::sin(arg) / arg;
 
@@ -58,7 +84,7 @@ void NativeResampler::buildFilter() {
         double kaiser =
                 besselI0(beta * std::sqrt(std::max(0.0, 1.0 - windowArg * windowArg))) / i0Beta;
 
-        filterCoeffs[i] = (float) (sinc * kaiser * scale);
+        filterCoeffs[i] = (float) (sinc * kaiser * fc);
     }
 }
 
@@ -96,8 +122,8 @@ int NativeResampler::process(const float *input, int inFrames, float *output, in
         float a = (float) (q - qi);
         const float *coeffs = filterCoeffs.data() + qi;
 
-        std::fill(sumA.begin(), sumA.end(), 0.0f);
-        std::fill(sumB.begin(), sumB.end(), 0.0f);
+        std::fill(sumA.begin(), sumA.end(), 0.0);
+        std::fill(sumB.begin(), sumB.end(), 0.0);
 
         for (int k = 0; k < filterLen; ++k) {
             int sampleIdx = inIndex - halfFilter + 1 + k;
@@ -111,17 +137,17 @@ int NativeResampler::process(const float *input, int inFrames, float *output, in
                 frame = input + (size_t) sampleIdx * channels;
             }
 
-            float c0 = coeffs[k * oversample];
-            float c1 = coeffs[k * oversample + 1];
+            const double c0 = coeffs[k * oversample];
+            const double c1 = coeffs[k * oversample + 1];
             for (int c = 0; c < channels; ++c) {
-                sumA[c] += frame[c] * c0;
-                sumB[c] += frame[c] * c1;
+                sumA[c] += (double) frame[c] * c0;
+                sumB[c] += (double) frame[c] * c1;
             }
         }
 
         float *out = output + (size_t) outFrames * channels;
         for (int c = 0; c < channels; ++c) {
-            out[c] = (sumA[c] + a * (sumB[c] - sumA[c])) * gain;
+            out[c] = (float) ((sumA[c] + a * (sumB[c] - sumA[c])) * gain);
         }
 
         timePos += timeStep;

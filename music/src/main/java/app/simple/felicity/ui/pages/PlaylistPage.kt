@@ -11,15 +11,22 @@ package app.simple.felicity.ui.pages
  * @author Hamza417
  */
 
+import android.net.Uri
 import android.os.Bundle
+import android.util.Log
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.fragment.app.viewModels
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.RecyclerView
 import app.simple.felicity.R
 import app.simple.felicity.adapters.ui.page.PageAdapter
+import app.simple.felicity.core.m3u.M3uEntry
+import app.simple.felicity.core.m3u.M3uPlaylist
+import app.simple.felicity.core.m3u.M3uWriter
 import app.simple.felicity.databinding.FragmentPageArtistBinding
 import app.simple.felicity.decorations.popups.PopupMenuItem
 import app.simple.felicity.decorations.popups.SharedScrollViewPopup
@@ -28,12 +35,17 @@ import app.simple.felicity.dialogs.playlists.PlaylistSongsSort.Companion.showPla
 import app.simple.felicity.engine.managers.MediaPlaybackManager
 import app.simple.felicity.extensions.fragments.BasePageFragment
 import app.simple.felicity.repository.constants.BundleConstants
+import app.simple.felicity.repository.models.Audio
 import app.simple.felicity.repository.models.Playlist
+import app.simple.felicity.repository.utils.AudioUtils.getProperArtists
+import app.simple.felicity.repository.utils.AudioUtils.getProperTitle
 import app.simple.felicity.utils.ParcelUtils.parcelable
 import app.simple.felicity.viewmodels.viewer.PlaylistViewerViewModel
 import dagger.hilt.android.AndroidEntryPoint
 import dagger.hilt.android.lifecycle.withCreationCallback
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @AndroidEntryPoint
 class PlaylistPage : BasePageFragment() {
@@ -53,6 +65,20 @@ class PlaylistPage : BasePageFragment() {
                 }
             }
     )
+
+    /** Songs captured when the user picked "Export"; written once the SAF document is created. */
+    private var pendingExportSongs: List<Audio> = emptyList()
+
+    /**
+     * Storage Access Framework "save as" picker for exporting the playlist to M3U8.
+     */
+    private val exportPlaylistLauncher = registerForActivityResult(
+            ActivityResultContracts.CreateDocument(M3U8_MIME_TYPE)) { uri: Uri? ->
+        val songs = pendingExportSongs
+        pendingExportSongs = emptyList()
+        if (uri == null) return@registerForActivityResult
+        exportPlaylist(uri, songs)
+    }
 
     override val pageRecyclerView: RecyclerView
         get() = binding.recyclerView
@@ -110,7 +136,8 @@ class PlaylistPage : BasePageFragment() {
                             PopupMenuItem(title = R.string.shuffle, icon = R.drawable.ic_shuffle),
                             PopupMenuItem(title = R.string.add_to_queue, icon = R.drawable.ic_add_to_queue),
                             PopupMenuItem(title = R.string.add_to_playlist, icon = R.drawable.ic_add_to_playlist),
-                            PopupMenuItem(title = R.string.send, icon = R.drawable.ic_send)
+                            PopupMenuItem(title = R.string.send, icon = R.drawable.ic_send),
+                            PopupMenuItem(title = R.string.export_playlist, icon = R.drawable.ic_audio_file)
                     ),
                     onMenuItemClick = {
                         when (it) {
@@ -119,6 +146,13 @@ class PlaylistPage : BasePageFragment() {
                             R.string.add_to_queue -> currentData.songs.forEach { song -> MediaPlaybackManager.addToQueue(song) }
                             R.string.add_to_playlist -> parentFragmentManager.showAddMultipleToPlaylistDialog(currentData.songs)
                             R.string.send -> shareAudioList(currentData.songs)
+                            R.string.export_playlist -> {
+                                pendingExportSongs = currentData.songs.toList()
+                                val fileName = playlistViewerViewModel.currentPlaylist.value.name
+                                    .replace(Regex("[\\\\/:*?\"<>|]"), "_")
+                                    .ifBlank { "playlist" }
+                                exportPlaylistLauncher.launch("$fileName.m3u8")
+                            }
                         }
                     },
                     onDismiss = {}
@@ -126,8 +160,53 @@ class PlaylistPage : BasePageFragment() {
         }
     }
 
+    /**
+     * Writes [songs] as an extended M3U8 file (UTF-8) to the SAF document at [uri].
+     * Real filesystem paths are preferred so other players can open the file; the
+     * content URI is used as a fallback when no path is known.
+     */
+    private fun exportPlaylist(uri: Uri, songs: List<Audio>) {
+        val appContext = requireContext().applicationContext
+        val playlistName = playlistViewerViewModel.currentPlaylist.value.name
+
+        viewLifecycleOwner.lifecycleScope.launch {
+            val success = withContext(Dispatchers.IO) {
+                try {
+                    val text = M3uWriter.write(M3uPlaylist(
+                            name = playlistName,
+                            entries = songs.mapNotNull { audio ->
+                                val location = audio.path?.takeIf { it.isNotBlank() }
+                                    ?: audio.uri?.takeIf { it.isNotBlank() }
+                                    ?: return@mapNotNull null
+                                M3uEntry(
+                                        path = location,
+                                        title = "${audio.getProperArtists()} - ${audio.getProperTitle()}",
+                                        durationSeconds = if (audio.duration > 0) audio.duration / 1000L else -1L
+                                )
+                            }
+                    ))
+
+                    appContext.contentResolver.openOutputStream(uri, "wt")?.use { stream ->
+                        stream.write(text.toByteArray(Charsets.UTF_8))
+                    } ?: throw IllegalStateException("Could not open output stream for $uri")
+                    true
+                } catch (e: Exception) {
+                    Log.e(TAG, "Failed to export playlist", e)
+                    false
+                }
+            }
+
+            if (success) {
+                Toast.makeText(appContext, R.string.playlist_exported, Toast.LENGTH_SHORT).show()
+            } else {
+                showWarning(R.string.playlist_export_failed)
+            }
+        }
+    }
+
     companion object {
         const val TAG = "PlaylistPage"
+        private const val M3U8_MIME_TYPE = "audio/x-mpegurl"
 
         /**
          * Creates a new instance of [PlaylistPage] with the given [playlist] bundled as arguments.

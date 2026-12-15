@@ -1,6 +1,10 @@
 package app.simple.felicity.extensions.fragments
 
 import android.content.SharedPreferences
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.drawable.Drawable
+import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.os.SystemClock
 import android.text.format.DateUtils
@@ -9,6 +13,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.widget.ImageView
 import android.widget.TextView
+import androidx.core.graphics.ColorUtils
 import androidx.fragment.app.viewModels
 import androidx.lifecycle.lifecycleScope
 import app.simple.felicity.R
@@ -29,6 +34,7 @@ import app.simple.felicity.decorations.views.FavoriteButton
 import app.simple.felicity.decorations.views.FelicityMediaControls
 import app.simple.felicity.decorations.views.FelicityVisualizer
 import app.simple.felicity.decorations.views.FlexStackLayout
+import app.simple.felicity.dialogs.app.AudioInformation.Companion.showAudioInfo
 import app.simple.felicity.dialogs.app.AudioPipelineDialog.Companion.showAudioPipeline
 import app.simple.felicity.dialogs.player.SleepTimerDialog.Companion.openSleepTimerDialog
 import app.simple.felicity.dialogs.player.VisualizerMenu.Companion.showVisualizerMenu
@@ -38,6 +44,9 @@ import app.simple.felicity.engine.managers.VisualizerManager
 import app.simple.felicity.engine.usb.UsbDacManager
 import app.simple.felicity.engine.utils.PcmInfoFormatter
 import app.simple.felicity.extensions.fragments.BasePlayerFragment.Companion.RAPID_SKIP_WINDOW_MS
+import app.simple.felicity.glide.transformation.Blur
+import app.simple.felicity.glide.transformation.Greyscale
+import app.simple.felicity.glide.transformation.VignetteTransformation
 import app.simple.felicity.glide.util.ArtCoverDiag
 import app.simple.felicity.glide.util.AudioCoverUtils.DEFAULT_ART_DEBOUNCE_MS
 import app.simple.felicity.glide.util.AudioCoverUtils.cancelArtCover
@@ -52,6 +61,10 @@ import app.simple.felicity.repository.models.Audio
 import app.simple.felicity.repository.utils.AudioUtils.getProperAlbum
 import app.simple.felicity.repository.utils.AudioUtils.getProperArtists
 import app.simple.felicity.repository.utils.AudioUtils.getProperTitle
+import app.simple.felicity.theme.interfaces.ThemeChangedListener
+import app.simple.felicity.theme.managers.ThemeManager
+import app.simple.felicity.theme.models.Accent
+import app.simple.felicity.theme.models.Theme
 import app.simple.felicity.ui.panels.Equalizer
 import app.simple.felicity.ui.panels.Lyrics
 import app.simple.felicity.ui.panels.PlayingQueue
@@ -59,6 +72,12 @@ import app.simple.felicity.ui.panels.Search
 import app.simple.felicity.viewmodels.player.BookmarksViewModel
 import app.simple.felicity.viewmodels.player.LyricsViewModel
 import app.simple.felicity.viewmodels.player.WaveformViewModel
+import com.bumptech.glide.Glide
+import com.bumptech.glide.load.Transformation
+import com.bumptech.glide.load.engine.DiskCacheStrategy
+import com.bumptech.glide.load.resource.bitmap.CenterCrop
+import com.bumptech.glide.request.target.CustomTarget
+import com.bumptech.glide.request.transition.Transition
 import kotlinx.coroutines.launch
 
 /**
@@ -206,9 +225,42 @@ abstract class BasePlayerFragment : MediaFragment() {
      */
     protected abstract val mediaControls: FelicityMediaControls
 
+    /** Optional blurred album-art backdrop layers (Poweramp-inspired dynamic canvas). */
+    protected open val backdropBack: ImageView? = null
+    protected open val backdropFront: ImageView? = null
+    protected open val backdropScrim: View? = null
+
+    /** Optional top-left back/dismiss button on the Now Playing screen. */
+    protected open val backButton: View? = null
+
+    /** Optional pill indicating & cycling artwork / lyrics / visualizer sub-views. */
+    protected open val artworkModeBadge: TextView? = null
+
+    /** Active sub-view mode toggled by tapping album artwork or [artworkModeBadge]. */
+    protected enum class PlayerOverlayMode {
+        ARTWORK,
+        LYRICS,
+        VISUALIZER
+    }
+
+    private var currentOverlayMode = PlayerOverlayMode.ARTWORK
+    private var backdropTarget: CustomTarget<Bitmap>? = null
+    private var backdropRequestAudioId: Long = -1L
+
+    private val playerThemeListener = object : ThemeChangedListener {
+        override fun onThemeChanged(theme: Theme, isAnimating: Boolean) {
+            updateBackdropScrim()
+        }
+
+        override fun onAccentChanged(accent: Accent) {
+            updateBackdropScrim()
+        }
+    }
+
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putBoolean(KEY_IMMERSIVE_CONTROLS_VISIBLE, isImmersiveControlsVisible)
+        outState.putString(KEY_OVERLAY_MODE, currentOverlayMode.name)
     }
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
@@ -216,6 +268,9 @@ abstract class BasePlayerFragment : MediaFragment() {
 
         savedInstanceState?.let {
             isImmersiveControlsVisible = it.getBoolean(KEY_IMMERSIVE_CONTROLS_VISIBLE, true)
+            currentOverlayMode = it.getString(KEY_OVERLAY_MODE)
+                ?.let { name -> runCatching { PlayerOverlayMode.valueOf(name) }.getOrNull() }
+                ?: PlayerOverlayMode.ARTWORK
         }
 
         swipeDownListener = SwipeDownToCloseListener(this, requireView())
@@ -233,11 +288,27 @@ abstract class BasePlayerFragment : MediaFragment() {
 
         requireHiddenMiniPlayer()
         requireImmersiveMode()
+        ThemeManager.addListener(playerThemeListener)
+        updateBackdropScrim()
         updateState()
         setVisualizerState()
         setLyricsState()
         updateMediaControlOverlap()
         updateSleepTimerIcon()
+        applyOverlayMode(currentOverlayMode, animate = false)
+
+        backButton?.setOnClickListener {
+            goBack()
+        }
+
+        artworkModeBadge?.setOnClickListener {
+            cycleOverlayMode()
+        }
+
+        artworkModeBadge?.setOnLongClickListener {
+            PlayerPreferences.setPcmInfoMode((PlayerPreferences.getPcmInfoMode() + 1) % 3)
+            true
+        }
 
         mediaControls.showSeekButtons = UserInterfacePreferences.isForwardRewindButtons()
 
@@ -301,9 +372,14 @@ abstract class BasePlayerFragment : MediaFragment() {
                             iv.cancelArtCover()
                         },
                         onClick = { _, _ ->
-                            resetImmersiveFadeTimer()
+                            if (UserInterfacePreferences.isImmersiveMode() && !isImmersiveControlsVisible) {
+                                resetImmersiveFadeTimer()
+                            } else {
+                                resetImmersiveFadeTimer()
+                                cycleOverlayMode()
+                            }
                         },
-                        onLongClick = { pos, iv ->
+                        onLongClick = { _, _ ->
                             openMenu()
                             true
                         }
@@ -399,16 +475,23 @@ abstract class BasePlayerFragment : MediaFragment() {
         }
 
         pcmInfo.setOnClickListener {
-            // TODO - remove this when we have audio processor support on 32bit mode
-            if (shouldShowProcessors()) {
-                childFragmentManager.showAudioPipeline()
-            } else {
-                showWarning("All processors are disabled. PCM info is not available in 32-bit output mode.")
-            }
+            openAudioInfoDialog()
         }
 
         pcmInfo.setOnLongClickListener {
-            PlayerPreferences.setPcmInfoMode((PlayerPreferences.getPcmInfoMode() + 1) % 3)
+            openAudioInfoDialog()
+            true
+        }
+
+        title.setOnLongClickListener {
+            MediaPlaybackManager.getCurrentSong()?.let { audio ->
+                childFragmentManager.showAudioInfo(audio)
+                true
+            } ?: false
+        }
+
+        equalizer.setOnLongClickListener {
+            openAudioInfoDialog()
             true
         }
 
@@ -516,19 +599,28 @@ abstract class BasePlayerFragment : MediaFragment() {
         // are both open, they both read from the exact same StateFlow so they always agree.
         viewLifecycleOwner.lifecycleScope.launch {
             lyricsViewModel.lrcData.collect { lrcData ->
-                if (PlayerPreferences.isShowLyrics()) {
-                    if (lrcData == null || lrcData.isEmpty) {
+                if (PlayerPreferences.isShowLyrics() || currentOverlayMode == PlayerOverlayMode.LYRICS) {
+                    val hasLyrics = lrcData != null && !lrcData.isEmpty
+                    if (!hasLyrics) {
                         Log.d(TAG, "No lyrics found for the current song.")
+                        lrc.clear()
                     } else {
                         Log.d(TAG, "Loaded lyrics with ${lrcData.size()} lines.")
                         lrc.setLrcData(
                                 lrcData, MediaPlaybackManager.getSeekPosition() + lyricsViewModel.syncOffset)
+                    }
+                    if (currentOverlayMode == PlayerOverlayMode.LYRICS) {
+                        pager.animate().alpha(if (hasLyrics) 0.45f else 0.72f).setDuration(220L).start()
                     }
                 } else {
                     lrc.clear()
                     Log.d(TAG, "Lyrics are disabled in preferences; skipping LRC update.")
                 }
             }
+        }
+
+        lrc.setOnClickListener {
+            openFragment(Lyrics.newInstance(), Lyrics.TAG)
         }
 
         // Collect bookmarks from the shared manager and push the timestamp set to the
@@ -635,6 +727,147 @@ abstract class BasePlayerFragment : MediaFragment() {
         // Defer waveform decoding until ExoPlayer is actually playing to avoid
         // Amplituda and ExoPlayer fighting over the same file I/O resources.
         loadWaveformWhenReady(audio)
+        loadBlurredBackdrop(audio)
+    }
+
+    private fun openAudioInfoDialog() {
+        if (shouldShowProcessors()) {
+            childFragmentManager.showAudioPipeline()
+        } else {
+            MediaPlaybackManager.getCurrentSong()?.let { audio ->
+                childFragmentManager.showAudioInfo(audio)
+            } ?: showWarning("All processors are disabled. PCM info is not available in 32-bit output mode.")
+        }
+    }
+
+    private fun cycleOverlayMode() {
+        val next = when (currentOverlayMode) {
+            PlayerOverlayMode.ARTWORK -> PlayerOverlayMode.LYRICS
+            PlayerOverlayMode.LYRICS -> if (shouldShowProcessors()) PlayerOverlayMode.VISUALIZER else PlayerOverlayMode.ARTWORK
+            PlayerOverlayMode.VISUALIZER -> PlayerOverlayMode.ARTWORK
+        }
+        applyOverlayMode(next, animate = true)
+    }
+
+    private fun applyOverlayMode(mode: PlayerOverlayMode, animate: Boolean) {
+        currentOverlayMode = mode
+
+        when (mode) {
+            PlayerOverlayMode.ARTWORK -> {
+                artworkModeBadge?.text = getString(R.string.view_artwork)
+                if (animate) {
+                    pager.animate().alpha(1f).setDuration(220L).start()
+                } else {
+                    pager.alpha = 1f
+                }
+                setLyricsState()
+                setVisualizerState()
+            }
+            PlayerOverlayMode.LYRICS -> {
+                artworkModeBadge?.text = getString(R.string.view_lyrics)
+                lrc.visibility = View.VISIBLE
+                val data = lyricsViewModel.lrcData.value
+                val hasLyrics = data != null && !data.isEmpty
+                if (hasLyrics) {
+                    lrc.setLrcData(data, MediaPlaybackManager.getSeekPosition() + lyricsViewModel.syncOffset)
+                }
+                val targetAlpha = if (hasLyrics) 0.45f else 0.72f
+                if (animate) {
+                    pager.animate().alpha(targetAlpha).setDuration(220L).start()
+                } else {
+                    pager.alpha = targetAlpha
+                }
+                setVisualizerState()
+            }
+            PlayerOverlayMode.VISUALIZER -> {
+                artworkModeBadge?.text = getString(R.string.view_visualizer)
+                if (animate) {
+                    pager.animate().alpha(0.75f).setDuration(220L).start()
+                } else {
+                    pager.alpha = 0.75f
+                }
+                if (shouldShowProcessors()) {
+                    VisualizerManager.processor?.setDirectOutput(
+                            visualizer.bufferA,
+                            visualizer.bufferB,
+                            visualizer.isBufferAFront,
+                            visualizer
+                    )
+                    visualizer.visibility = View.VISIBLE
+                }
+                setLyricsState()
+            }
+        }
+    }
+
+    private fun updateBackdropScrim() {
+        val scrim = backdropScrim ?: return
+        val bg = ThemeManager.theme.viewGroupTheme.backgroundColor
+        val topColor = ColorUtils.setAlphaComponent(bg, 115)
+        val midColor = ColorUtils.setAlphaComponent(bg, 185)
+        val bottomColor = ColorUtils.setAlphaComponent(bg, 242)
+        scrim.background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(topColor, midColor, bottomColor)
+        )
+    }
+
+    private fun loadBlurredBackdrop(audio: Audio) {
+        val front = backdropFront ?: return
+        val back = backdropBack ?: return
+        if (!isAdded || view == null) return
+
+        backdropTarget?.let { Glide.with(this).clear(it) }
+        val requestedId = audio.id
+        backdropRequestAudioId = requestedId
+
+        val transformations = mutableListOf<Transformation<Bitmap>>(
+                CenterCrop(),
+                Blur(64)
+        )
+        if (AlbumArtPreferences.isGreyscaleEnabled()) {
+            transformations.add(Greyscale())
+        }
+        transformations.add(VignetteTransformation())
+
+        val target = object : CustomTarget<Bitmap>() {
+            override fun onResourceReady(resource: Bitmap, transition: Transition<in Bitmap>?) {
+                if (!isAdded || view == null || backdropRequestAudioId != requestedId) return
+                val safeBitmap = resource.copy(resource.config ?: Bitmap.Config.ARGB_8888, false) ?: resource
+                back.setImageBitmap(safeBitmap)
+                back.alpha = 1f
+
+                front.animate().cancel()
+                front.animate()
+                    .alpha(0f)
+                    .setDuration(320L)
+                    .withEndAction {
+                        if (!isAdded || view == null || backdropRequestAudioId != requestedId) return@withEndAction
+                        front.setImageBitmap(safeBitmap)
+                        front.alpha = 1f
+                        back.setImageDrawable(null)
+                    }
+                    .start()
+            }
+
+            override fun onLoadFailed(errorDrawable: Drawable?) {
+                if (!isAdded || view == null || backdropRequestAudioId != requestedId) return
+                front.setImageDrawable(null)
+                back.setImageDrawable(null)
+            }
+
+            override fun onLoadCleared(placeholder: Drawable?) {}
+        }
+
+        backdropTarget = target
+        Glide.with(this)
+            .asBitmap()
+            .load(audio)
+            .override(256, 256)
+            .transform(*transformations.toTypedArray())
+            .diskCacheStrategy(DiskCacheStrategy.ALL)
+            .dontAnimate()
+            .into(target)
     }
 
     private fun updatePlayButtonState(isPlaying: Boolean) {
@@ -724,11 +957,26 @@ abstract class BasePlayerFragment : MediaFragment() {
         if (isImmersiveControlsVisible) {
             resetImmersiveFadeTimer()
         }
+        if (currentOverlayMode == PlayerOverlayMode.VISUALIZER && shouldShowProcessors()) {
+            VisualizerManager.processor?.setDirectOutput(
+                    visualizer.bufferA,
+                    visualizer.bufferB,
+                    visualizer.isBufferAFront,
+                    visualizer
+            )
+        }
     }
 
     override fun onDestroyView() {
         handler.removeCallbacks(immersiveFadeRunnable)
         handler.removeCallbacks(waveformLoadRunnable)
+        ThemeManager.removeListener(playerThemeListener)
+        backdropTarget?.let { Glide.with(this).clear(it) }
+        backdropTarget = null
+        backdropFront?.animate()?.cancel()
+        backdropBack?.animate()?.cancel()
+        backdropFront?.setImageDrawable(null)
+        backdropBack?.setImageDrawable(null)
         // Release the direct twin-buffer connection so the audio thread no longer holds
         // a WeakReference to the now-destroyed visualizer view.
         VisualizerManager.processor?.clearDirectOutput()
@@ -828,6 +1076,7 @@ abstract class BasePlayerFragment : MediaFragment() {
             lrc.clear()
             lyricsViewModel.loadLrcData()
             bookmarksViewModel.loadBookmarks()
+            loadBlurredBackdrop(audio)
         }
 
         // Always sync seek position. For a same-song re-emission (e.g., predictive back
@@ -1012,8 +1261,8 @@ abstract class BasePlayerFragment : MediaFragment() {
     }
 
     private fun getImmersiveViews(): List<View> {
-        return listOf(
-                count, search, sleepTimer, menu, repeat, pcmInfo,
+        return listOfNotNull(
+                backButton, artworkModeBadge, count, search, sleepTimer, menu, repeat, pcmInfo,
                 lyrics, favorite, equalizer, visualizerButton, shuffle
         )
     }
@@ -1062,6 +1311,7 @@ abstract class BasePlayerFragment : MediaFragment() {
         const val TAG = "BasePlayer"
         private const val LOG_TAG = "BasePlayerFragment"
         private const val KEY_IMMERSIVE_CONTROLS_VISIBLE = "immersive_controls_visible"
+        private const val KEY_OVERLAY_MODE = "player_overlay_mode"
         private const val IMMERSIVE_MODE_ON_DELAY = 2500L
 
         /**

@@ -124,6 +124,10 @@ class Milkdrop : MediaFragment() {
             showOverlay()
         }
 
+        binding.closeVisualizer.setOnClickListener {
+            goBack()
+        }
+
         binding.seekbar.setLeftLabelProvider { progress, _, _ ->
             DateUtils.formatElapsedTime(progress.toLong().div(1000))
         }

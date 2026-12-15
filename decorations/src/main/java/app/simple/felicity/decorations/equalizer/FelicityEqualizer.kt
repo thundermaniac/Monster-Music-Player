@@ -50,10 +50,13 @@ import kotlin.math.exp
 import kotlin.math.ln
 import kotlin.math.sin
 import kotlin.math.sqrt
+import app.simple.felicity.shared.models.GraphicEqLayout
+import app.simple.felicity.shared.models.ParsedBand
 
 /**
- * A 10-band graphic equalizer slider view plus a dedicated pre-amplifier slider,
- * spanning 31 Hz to 16 kHz with an overall gain stage.
+ * A graphic equalizer slider view (5 to 31 bands, 10 by default) plus a dedicated
+ * pre-amplifier slider. The band layout is set with [setBandFrequencies]; when the
+ * columns don't fit the view they scroll horizontally.
  *
  * The preamp column is rendered at the far left with a tinted background highlight
  * and a vertical separator that visually distinguishes it from the 10 EQ-band columns.
@@ -83,7 +86,7 @@ class FelicityEqualizer @JvmOverloads constructor(
      */
     fun interface OnBandChangedListener {
         /**
-         * @param bandIndex [PREAMP_BAND_INDEX] for the preamp, 0-9 for EQ bands
+         * @param bandIndex [PREAMP_BAND_INDEX] for the preamp, 0 until [bandCount] for EQ bands
          * @param gain      current gain in dB, range [MIN_DB .. MAX_DB]
          * @param fromUser  true when the change originated from a touch event
          */
@@ -138,11 +141,21 @@ class FelicityEqualizer @JvmOverloads constructor(
     // -------------------------------------------------------------------------
 
     companion object {
-        /** Number of EQ frequency bands (31 Hz → 16 kHz). */
-        private const val BAND_COUNT = 10
+        /** Default number of EQ frequency bands (31 Hz → 16 kHz). */
+        private const val DEFAULT_BAND_COUNT = GraphicEqLayout.BANDS_10
 
-        /** Total visual columns: 1 preamp + 10 EQ bands. */
-        private const val TOTAL_COLUMNS = BAND_COUNT + 1
+        /** Fewest and most graphic bands the view lays out. */
+        private const val MIN_BAND_COUNT = 2
+        private const val MAX_BAND_COUNT = 31
+
+        /**
+         * Column width in dp used when there are more than [DEFAULT_BAND_COUNT] bands, so
+         * dense layouts (15 or 31 bands) show more columns per screen and scroll less.
+         */
+        private const val COMPACT_COLUMN_DP = 40f
+
+        /** Maximum parametric bands; matches kDspMaxEqBands in the native DSP engine. */
+        const val MAX_PEQ_BANDS = ParsedBand.MAX_PEQ_BANDS
 
         const val MIN_DB = -15f
         const val MAX_DB = 15f
@@ -150,21 +163,18 @@ class FelicityEqualizer @JvmOverloads constructor(
 
         /**
          * Band index used in [OnBandChangedListener] callbacks to identify the
-         * pre-amplifier slider. The 10 EQ bands use indices 0–9.
+         * pre-amplifier slider. The EQ bands use indices 0 until [bandCount].
          */
         const val PREAMP_BAND_INDEX = -1
 
         /** Sentinel value for [activeBandIndex] meaning no band is currently touched. */
         private const val NO_ACTIVE_BAND = Int.MIN_VALUE
 
-        /** Human-readable frequency labels for each EQ band. */
-        val FREQUENCY_LABELS = arrayOf(
-                "31 Hz", "62 Hz", "125 Hz", "250 Hz", "500 Hz",
-                "1 kHz", "2 kHz", "4 kHz", "8 kHz", "16 kHz"
-        )
-
         private const val OVERSCROLL_DECAY_FACTOR = 400f
         private const val MAX_OVERSCROLL_DP = 128f
+
+        /** Layer alpha (0-255) used to fade the section of a disabled PEQ band. */
+        private const val DISABLED_PEQ_BAND_ALPHA = 90
         private const val TAG = "FelicityEqualizer"
 
         /** The total angular sweep of a knob in degrees (from min to max). */
@@ -230,7 +240,10 @@ class FelicityEqualizer @JvmOverloads constructor(
                 var q: Float = 1.0f,
                 var frequencyHz: Float = 1000f,
                 @ColorInt var color: Int = 0,
-                var type: Int = 0
+                /** Packed filter shape and channel; see [ParsedBand.packType]. */
+                var type: Int = 0,
+                /** Disabled bands stay in the list but are not sent to the engine. */
+                var enabled: Boolean = true
         )
 
         /** The available display modes for this equalizer widget. */
@@ -241,12 +254,24 @@ class FelicityEqualizer @JvmOverloads constructor(
     // State
     // -------------------------------------------------------------------------
 
-    /** Raw gain values for EQ bands 0–9 in dB. */
-    private val gains = FloatArray(BAND_COUNT) { DEFAULT_DB }
+    /** Center frequency in Hz of each graphic EQ band, lowest first. */
+    private var bandFrequencies: FloatArray = GraphicEqLayout.frequenciesFor(DEFAULT_BAND_COUNT)
 
-    /** Animated display values for EQ bands 0–9 (driven by ValueAnimator). */
-    private val displayGains = FloatArray(BAND_COUNT) { DEFAULT_DB }
-    private val gainAnimators = arrayOfNulls<ValueAnimator>(BAND_COUNT)
+    /** Number of graphic EQ bands currently laid out (see [setBandFrequencies]). */
+    val bandCount: Int get() = bandFrequencies.size
+
+    /** Total visual columns: 1 preamp + [bandCount] EQ bands. */
+    private val totalColumns: Int get() = bandCount + 1
+
+    /** Frequency label drawn under each EQ band. */
+    private var bandLabels: Array<String> = buildBandLabels(bandFrequencies)
+
+    /** Raw gain values for the EQ bands in dB. */
+    private var gains = FloatArray(DEFAULT_BAND_COUNT) { DEFAULT_DB }
+
+    /** Animated display values for the EQ bands (driven by ValueAnimator). */
+    private var displayGains = FloatArray(DEFAULT_BAND_COUNT) { DEFAULT_DB }
+    private var gainAnimators = arrayOfNulls<ValueAnimator>(DEFAULT_BAND_COUNT)
 
     /** Raw gain for the preamp in dB. */
     private var preampGain: Float = DEFAULT_DB
@@ -443,11 +468,11 @@ class FelicityEqualizer @JvmOverloads constructor(
     }
 
     // -------------------------------------------------------------------------
-    // Press-scale animations per band (EQ bands 0–9 + preamp)
+    // Press-scale animations per band (EQ bands + preamp)
     // -------------------------------------------------------------------------
 
-    private val pressScales = FloatArray(BAND_COUNT) { 1f }
-    private val pressScaleAnimators = arrayOfNulls<ValueAnimator>(BAND_COUNT)
+    private var pressScales = FloatArray(DEFAULT_BAND_COUNT) { 1f }
+    private var pressScaleAnimators = arrayOfNulls<ValueAnimator>(DEFAULT_BAND_COUNT)
     private var preampPressScale: Float = 1f
     private var preampPressScaleAnimator: ValueAnimator? = null
 
@@ -885,8 +910,10 @@ class FelicityEqualizer @JvmOverloads constructor(
 
     private fun recalculateLayout(w: Int, h: Int) {
         val availableWidth = w - paddingStart - paddingEnd
-        columnWidth = bandSpacingDp * d
-        contentWidth = columnWidth * TOTAL_COLUMNS
+        // Dense layouts use narrower columns; anything that still doesn't fit scrolls.
+        val columnDp = if (bandCount > DEFAULT_BAND_COUNT) minOf(bandSpacingDp, COMPACT_COLUMN_DP) else bandSpacingDp
+        columnWidth = columnDp * d
+        contentWidth = columnWidth * totalColumns
 
         // The label row is anchored from the view bottom using verticalPaddingDp so the
         // bottom edge of the text block sits exactly that many dp above the view edge.
@@ -938,13 +965,13 @@ class FelicityEqualizer @JvmOverloads constructor(
     /**
      * Sets the gain for an EQ band.
      *
-     * @param bandIndex 0-based EQ band index (0 = 31 Hz, 9 = 16 kHz).
+     * @param bandIndex 0-based EQ band index (0 = lowest frequency).
      * @param gain      Gain in dB, clamped to the range -15..+15.
      * @param animate   Animate the thumb to the new position.
      * @param fromUser  True when the change was initiated by the user.
      */
     fun setBandGain(bandIndex: Int, gain: Float, animate: Boolean = false, fromUser: Boolean = false) {
-        if (bandIndex !in 0 until BAND_COUNT) return
+        if (bandIndex !in 0 until bandCount) return
         val clamped = gain.coerceIn(MIN_DB, MAX_DB)
         gains[bandIndex] = clamped
         gainAnimators[bandIndex]?.cancel()
@@ -964,7 +991,7 @@ class FelicityEqualizer @JvmOverloads constructor(
     }
 
     /** Returns the current gain for EQ [bandIndex] in dB. */
-    fun getBandGain(bandIndex: Int): Float = if (bandIndex in 0 until BAND_COUNT) gains[bandIndex] else 0f
+    fun getBandGain(bandIndex: Int): Float = if (bandIndex in 0 until bandCount) gains[bandIndex] else 0f
 
     /**
      * Sets the pre-amplifier gain.
@@ -997,22 +1024,63 @@ class FelicityEqualizer @JvmOverloads constructor(
 
     /** Resets all EQ bands and the preamp to 0 dB. */
     fun resetAllBands(animate: Boolean = true) {
-        for (i in 0 until BAND_COUNT) setBandGain(i, DEFAULT_DB, animate)
+        for (i in 0 until bandCount) setBandGain(i, DEFAULT_DB, animate)
         setPreampGain(DEFAULT_DB, animate)
     }
 
     /** Sets all EQ band gains from an array (does not affect the preamp). */
     fun setAllGains(allGains: FloatArray, animate: Boolean = false) {
-        for (i in 0 until BAND_COUNT) {
+        for (i in 0 until bandCount) {
             setBandGain(i, if (i < allGains.size) allGains[i] else DEFAULT_DB, animate)
         }
+    }
+
+    /** Returns a copy of the center frequencies of the graphic EQ bands, lowest first. */
+    fun getBandFrequencies(): FloatArray = bandFrequencies.copyOf()
+
+    /**
+     * Changes the graphic EQ layout to one column per entry of [frequencies] (lowest first,
+     * 2 to 31 bands). Gains are reset to 0 dB; call [setAllGains] afterwards. Does nothing
+     * when the layout is unchanged.
+     */
+    fun setBandFrequencies(frequencies: FloatArray) {
+        if (frequencies.size !in MIN_BAND_COUNT..MAX_BAND_COUNT) return
+        if (frequencies.contentEquals(bandFrequencies)) return
+
+        removeCallbacks(longPressRunnable)
+        gainAnimators.forEach { it?.cancel() }
+        pressScaleAnimators.forEach { it?.cancel() }
+        if (activeBandIndex != PREAMP_BAND_INDEX) activeBandIndex = NO_ACTIVE_BAND
+
+        val count = frequencies.size
+        bandFrequencies = frequencies.copyOf()
+        bandLabels = buildBandLabels(bandFrequencies)
+        gains = FloatArray(count) { DEFAULT_DB }
+        displayGains = FloatArray(count) { DEFAULT_DB }
+        gainAnimators = arrayOfNulls(count)
+        pressScales = FloatArray(count) { 1f }
+        pressScaleAnimators = arrayOfNulls(count)
+
+        if (width > 0 && height > 0) recalculateLayout(width, height)
+        invalidate()
+    }
+
+    /**
+     * Builds the label under each band column. Up to 10 bands the unit is shown ("1 kHz");
+     * denser layouts use the short form ("1k") so the labels fit the narrower columns.
+     */
+    private fun buildBandLabels(frequencies: FloatArray): Array<String> {
+        val withUnit = frequencies.size <= DEFAULT_BAND_COUNT
+        return Array(frequencies.size) { GraphicEqLayout.formatFrequency(frequencies[it], withUnit) }
     }
 
     /** Returns a snapshot of all parametric bands in their current state. */
     fun getPeqBands(): List<PeqBand> = peqBands.toList()
 
     /** Replaces the PEQ band list with the given bands and refreshes the layout. */
-    fun setPeqBands(bands: List<PeqBand>) {
+    fun setPeqBands(allBands: List<PeqBand>) {
+        // The engine runs at most MAX_PEQ_BANDS filters, so never show more than it can play.
+        val bands = allBands.take(MAX_PEQ_BANDS)
         if (bands.size == peqBands.size) {
             for (i in bands.indices) {
                 peqBands[i].gain = bands[i].gain
@@ -1020,6 +1088,7 @@ class FelicityEqualizer @JvmOverloads constructor(
                 peqBands[i].frequencyHz = bands[i].frequencyHz
                 peqBands[i].color = bands[i].color
                 peqBands[i].type = bands[i].type
+                peqBands[i].enabled = bands[i].enabled
             }
             invalidate()
             return
@@ -1045,6 +1114,8 @@ class FelicityEqualizer @JvmOverloads constructor(
 
     /** Appends a new PEQ band with default values and scrolls to show it. */
     fun addPeqBand(band: PeqBand = PeqBand()) {
+        // The native DSP engine runs at most MAX_PEQ_BANDS filters; extra bands would be silent.
+        if (peqBands.size >= MAX_PEQ_BANDS) return
         peqBands.add(band)
         val qD = makePeqKnobDrawable().also { if (peqDrawablesAttached) it.onAttachedToKnobView() }
         val fD = makePeqKnobDrawable().also { if (peqDrawablesAttached) it.onAttachedToKnobView() }
@@ -1155,24 +1226,24 @@ class FelicityEqualizer @JvmOverloads constructor(
         return (MIN_DB + (trackBottom - y) / trackLength * (MAX_DB - MIN_DB)).coerceIn(MIN_DB, MAX_DB)
     }
 
-    /** Returns the view-space X center of the given internal column (0 = preamp, 1–10 = EQ). */
+    /** Returns the view-space X center of the given internal column (0 = preamp, 1.. = EQ). */
     private fun columnCenterX(columnIndex: Int): Float =
         centeringOffset + columnIndex * columnWidth + columnWidth / 2f - scrollOffset
 
-    /** Returns the view-space X center of EQ [bandIndex] (0–9). */
+    /** Returns the view-space X center of EQ [bandIndex]. */
     private fun bandCenterX(bandIndex: Int): Float = columnCenterX(bandIndex + 1)
 
     /** Returns the view-space X center of the preamp column. */
     private fun preampCenterX(): Float = columnCenterX(0)
 
     /**
-     * Returns [PREAMP_BAND_INDEX] when [x] is over the preamp column, 0–9 for EQ bands,
+     * Returns [PREAMP_BAND_INDEX] when [x] is over the preamp column, the band index for EQ bands,
      * or [NO_ACTIVE_BAND] when outside all columns.
      */
     private fun bandIndexAtX(x: Float): Int {
         val contentX = x - centeringOffset + scrollOffset
         if (contentX < 0f || contentX >= contentWidth) return NO_ACTIVE_BAND
-        val col = (contentX / columnWidth).toInt().coerceIn(0, TOTAL_COLUMNS - 1)
+        val col = (contentX / columnWidth).toInt().coerceIn(0, totalColumns - 1)
         return if (col == 0) PREAMP_BAND_INDEX else col - 1
     }
 
@@ -1248,7 +1319,7 @@ class FelicityEqualizer @JvmOverloads constructor(
 
     private fun drawTracksAndThumbs(canvas: Canvas, visibleLeft: Float, visibleRight: Float) {
         val zeroY = gainToThumbY(0f)
-        for (i in 0 until BAND_COUNT) {
+        for (i in 0 until bandCount) {
             val cx = bandCenterX(i)
             if (cx !in visibleLeft..visibleRight) continue
             drawColumnTrackAndThumb(canvas, cx, gainToThumbY(displayGains[i]), zeroY, pressScales[i])
@@ -1310,20 +1381,20 @@ class FelicityEqualizer @JvmOverloads constructor(
     }
 
     /**
-     * Draws the Catmull-Rom spline connecting the 10 EQ-band thumbs (not the preamp).
+     * Draws the Catmull-Rom spline connecting the EQ-band thumbs (not the preamp).
      * The glow effect is applied via [Paint.setShadowLayer] directly on [bezierPaint],
      * keeping rendering on the hardware-accelerated layer at all times.
      */
     private fun drawBezierCurve(canvas: Canvas) {
         bezierPath.reset()
-        val pts = Array(BAND_COUNT) { i -> Pair(bandCenterX(i), gainToThumbY(displayGains[i])) }
+        val pts = Array(bandCount) { i -> Pair(bandCenterX(i), gainToThumbY(displayGains[i])) }
 
         bezierPath.moveTo(pts[0].first, pts[0].second)
-        for (i in 0 until BAND_COUNT - 1) {
+        for (i in 0 until bandCount - 1) {
             val p0 = if (i > 0) pts[i - 1] else pts[i]
             val p1 = pts[i]
             val p2 = pts[i + 1]
-            val p3 = if (i < BAND_COUNT - 2) pts[i + 2] else pts[i + 1]
+            val p3 = if (i < bandCount - 2) pts[i + 2] else pts[i + 1]
             val cp1x = p1.first + (p2.first - p0.first) / 6f
             val cp1y = p1.second + (p2.second - p0.second) / 6f
             val cp2x = p2.first - (p3.first - p1.first) / 6f
@@ -1347,15 +1418,15 @@ class FelicityEqualizer @JvmOverloads constructor(
     private fun drawBezierFill(canvas: Canvas) {
         bezierFillPath.reset()
 
-        val pts = Array(BAND_COUNT) { i -> Pair(bandCenterX(i), gainToThumbY(displayGains[i])) }
+        val pts = Array(bandCount) { i -> Pair(bandCenterX(i), gainToThumbY(displayGains[i])) }
 
         // Trace the same Catmull-Rom spline as drawBezierCurve.
         bezierFillPath.moveTo(pts[0].first, pts[0].second)
-        for (i in 0 until BAND_COUNT - 1) {
+        for (i in 0 until bandCount - 1) {
             val p0 = if (i > 0) pts[i - 1] else pts[i]
             val p1 = pts[i]
             val p2 = pts[i + 1]
-            val p3 = if (i < BAND_COUNT - 2) pts[i + 2] else pts[i + 1]
+            val p3 = if (i < bandCount - 2) pts[i + 2] else pts[i + 1]
             val cp1x = p1.first + (p2.first - p0.first) / 6f
             val cp1y = p1.second + (p2.second - p0.second) / 6f
             val cp2x = p2.first - (p3.first - p1.first) / 6f
@@ -1387,14 +1458,14 @@ class FelicityEqualizer @JvmOverloads constructor(
         canvas.drawPath(bezierFillPath, bezierFillPaint)
     }
 
-    /** Draws frequency and dB-value labels for the 10 EQ bands. */
+    /** Draws frequency and dB-value labels for the EQ bands. */
     private fun drawLabels(canvas: Canvas, visibleLeft: Float, visibleRight: Float) {
         val freqY = textRegionTop + freqTextPaint.fontSpacing * 0.85f
         val valueY = freqY + freqTextPaint.fontSpacing
-        for (i in 0 until BAND_COUNT) {
+        for (i in 0 until bandCount) {
             val cx = bandCenterX(i)
             if (cx < visibleLeft || cx > visibleRight) continue
-            canvas.drawText(FREQUENCY_LABELS[i], cx, freqY, freqTextPaint)
+            canvas.drawText(bandLabels[i], cx, freqY, freqTextPaint)
             val gain = displayGains[i]
             valueTextPaint.color = if (abs(gain) < 0.05f) secondaryTextColor else accentColor
             canvas.drawText(formatGain(gain), cx, valueY, valueTextPaint)
@@ -1448,6 +1519,11 @@ class FelicityEqualizer @JvmOverloads constructor(
                 val sectionCy = trackTop + trackLength * 0.5f
                 val saveCount = canvas.saveLayerAlpha(0f, 0f, width.toFloat(), height.toFloat(), newBandAnimAlpha)
                 canvas.scale(newBandAnimScale, newBandAnimScale, cx, sectionCy)
+                drawPeqSection(canvas, i, cx)
+                canvas.restoreToCount(saveCount)
+            } else if (!peqBands[i].enabled) {
+                // Disabled bands stay editable but are drawn faded since they are not playing.
+                val saveCount = canvas.saveLayerAlpha(0f, 0f, width.toFloat(), height.toFloat(), DISABLED_PEQ_BAND_ALPHA)
                 drawPeqSection(canvas, i, cx)
                 canvas.restoreToCount(saveCount)
             } else {
@@ -1507,7 +1583,7 @@ class FelicityEqualizer @JvmOverloads constructor(
         canvas.drawText(formatGain(band.gain), sliderCx, valueY, valueTextPaint)
         val savedFreqColor = freqTextPaint.color
         freqTextPaint.color = secondaryTextColor
-        canvas.drawText("GAIN", sliderCx, freqY, freqTextPaint)
+        canvas.drawText(peqSliderLabel(band.type), sliderCx, freqY, freqTextPaint)
         freqTextPaint.color = savedFreqColor
 
         // Knob column: starts right after the slider's right edge + inner gap.
@@ -1686,6 +1762,27 @@ class FelicityEqualizer @JvmOverloads constructor(
             canvas.drawCircle(cx, cy, radius, deleteBtnBgPaint)
             canvas.drawLine(cx - arm, cy - arm, cx + arm, cy + arm, deleteBtnXPaint)
             canvas.drawLine(cx + arm, cy - arm, cx - arm, cy + arm, deleteBtnXPaint)
+        }
+    }
+
+    /**
+     * Label under a PEQ band's slider: "GAIN" for a peaking filter, otherwise a short name
+     * of the filter shape, followed by "L" or "R" when the band runs on one channel only.
+     */
+    private fun peqSliderLabel(packedType: Int): String {
+        val shape = when (ParsedBand.shapeOf(packedType)) {
+            ParsedBand.TYPE_LOW_SHELF -> "LS"
+            ParsedBand.TYPE_HIGH_SHELF -> "HS"
+            ParsedBand.TYPE_LOW_PASS -> "LP"
+            ParsedBand.TYPE_HIGH_PASS -> "HP"
+            ParsedBand.TYPE_BAND_PASS -> "BP"
+            ParsedBand.TYPE_NOTCH -> "NOTCH"
+            else -> "GAIN"
+        }
+        return when (ParsedBand.channelOf(packedType)) {
+            ParsedBand.CHANNEL_LEFT -> "$shape L"
+            ParsedBand.CHANNEL_RIGHT -> "$shape R"
+            else -> shape
         }
     }
 
@@ -2303,13 +2400,13 @@ class FelicityEqualizer @JvmOverloads constructor(
      * Dispatches a press animation to the correct per-band slot, handling both the
      * preamp and EQ bands via a single call site.
      *
-     * @param bandIndex [PREAMP_BAND_INDEX] for the preamp, 0–9 for EQ bands.
+     * @param bandIndex [PREAMP_BAND_INDEX] for the preamp, 0 until [bandCount] for EQ bands.
      * @param pressed   True to animate to the pressed scale, false to release.
      */
     private fun startBandPressAnimation(bandIndex: Int, pressed: Boolean) {
         when {
             bandIndex == PREAMP_BAND_INDEX -> startPreampPressAnimation(pressed)
-            bandIndex in 0 until BAND_COUNT -> startPressAnimation(bandIndex, pressed)
+            bandIndex in 0 until bandCount -> startPressAnimation(bandIndex, pressed)
         }
     }
 

@@ -31,6 +31,7 @@ import app.simple.felicity.preferences.UserInterfacePreferences
 import app.simple.felicity.server.ServerModeService
 import app.simple.felicity.shared.utils.ViewUtils.gone
 import app.simple.felicity.shared.utils.ViewUtils.visible
+import app.simple.felicity.ui.panels.Equalizer
 import app.simple.felicity.ui.panels.PlayingQueue
 import app.simple.felicity.viewmodels.panels.SimpleHomeViewModel
 import app.simple.felicity.viewmodels.panels.SimpleHomeViewModel.Companion.Panel
@@ -77,6 +78,10 @@ class SimpleHome : BaseHomeFragment() {
 
         headerBinding.search.setOnClickListener {
             openSearch()
+        }
+
+        headerBinding.equalizer.setOnClickListener {
+            openFragment(Equalizer.newInstance(), Equalizer.TAG)
         }
 
         headerBinding.menu.setOnClickListener {
