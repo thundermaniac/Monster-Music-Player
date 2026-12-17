@@ -24,6 +24,7 @@ import app.simple.felicity.decorations.highlight.HighlightTextView
 import app.simple.felicity.decorations.lrc.view.LrcLineView
 import app.simple.felicity.decorations.pager.FelicityPager
 import app.simple.felicity.decorations.pager.ImagePageAdapter
+import app.simple.felicity.decorations.pager.PageTransitions
 import app.simple.felicity.decorations.popups.SimpleDialog
 import app.simple.felicity.decorations.ripple.DynamicRippleImageButton
 import app.simple.felicity.decorations.seekbars.WaveformSeekbar
@@ -44,6 +45,7 @@ import app.simple.felicity.engine.managers.VisualizerManager
 import app.simple.felicity.engine.usb.UsbDacManager
 import app.simple.felicity.engine.utils.PcmInfoFormatter
 import app.simple.felicity.extensions.fragments.BasePlayerFragment.Companion.RAPID_SKIP_WINDOW_MS
+import app.simple.felicity.glide.transformation.AlbumColorBackdrop
 import app.simple.felicity.glide.transformation.Blur
 import app.simple.felicity.glide.transformation.Greyscale
 import app.simple.felicity.glide.transformation.VignetteTransformation
@@ -290,6 +292,7 @@ abstract class BasePlayerFragment : MediaFragment() {
         requireImmersiveMode()
         ThemeManager.addListener(playerThemeListener)
         updateBackdropScrim()
+        applyAlbumArtTransition()
         updateState()
         setVisualizerState()
         setLyricsState()
@@ -803,13 +806,31 @@ abstract class BasePlayerFragment : MediaFragment() {
     private fun updateBackdropScrim() {
         val scrim = backdropScrim ?: return
         val bg = ThemeManager.theme.viewGroupTheme.backgroundColor
-        val topColor = ColorUtils.setAlphaComponent(bg, 115)
-        val midColor = ColorUtils.setAlphaComponent(bg, 185)
-        val bottomColor = ColorUtils.setAlphaComponent(bg, 242)
+        // Color backgrounds are already soft and dark, so they get a lighter veil than
+        // the blurred cover to keep their colors visible.
+        val colorBackground = when (PlayerPreferences.getPlayerBackground()) {
+            PlayerPreferences.PLAYER_BACKGROUND_GRADIENT,
+            PlayerPreferences.PLAYER_BACKGROUND_RADIAL -> true
+            else -> false
+        }
+        val topColor = ColorUtils.setAlphaComponent(bg, if (colorBackground) 40 else 115)
+        val midColor = ColorUtils.setAlphaComponent(bg, if (colorBackground) 110 else 185)
+        val bottomColor = ColorUtils.setAlphaComponent(bg, if (colorBackground) 215 else 242)
         scrim.background = GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
                 intArrayOf(topColor, midColor, bottomColor)
         )
+    }
+
+    /** Applies the chosen swipe animation to the album-art pager (full-width players only). */
+    private fun applyAlbumArtTransition() {
+        pager.pageTransformer = when (PlayerPreferences.getAlbumArtTransition()) {
+            PlayerPreferences.TRANSITION_FADE -> PageTransitions.fade
+            PlayerPreferences.TRANSITION_CUBE -> PageTransitions.cube
+            PlayerPreferences.TRANSITION_DEPTH -> PageTransitions.depth
+            PlayerPreferences.TRANSITION_FLIP -> PageTransitions.flip
+            else -> null
+        }
     }
 
     private fun loadBlurredBackdrop(audio: Audio) {
@@ -818,17 +839,41 @@ abstract class BasePlayerFragment : MediaFragment() {
         if (!isAdded || view == null) return
 
         backdropTarget?.let { Glide.with(this).clear(it) }
+        val style = PlayerPreferences.getPlayerBackground()
+
+        if (style == PlayerPreferences.PLAYER_BACKGROUND_PLAIN) {
+            backdropTarget = null
+            backdropRequestAudioId = -1L
+            front.animate().cancel()
+            front.animate()
+                .alpha(0f)
+                .setDuration(320L)
+                .withEndAction {
+                    if (!isAdded || view == null) return@withEndAction
+                    if (PlayerPreferences.getPlayerBackground() != PlayerPreferences.PLAYER_BACKGROUND_PLAIN) return@withEndAction
+                    front.setImageDrawable(null)
+                    back.setImageDrawable(null)
+                    front.alpha = 1f
+                }
+                .start()
+            return
+        }
+
         val requestedId = audio.id
         backdropRequestAudioId = requestedId
 
-        val transformations = mutableListOf<Transformation<Bitmap>>(
-                CenterCrop(),
-                Blur(64)
-        )
+        val transformations = mutableListOf<Transformation<Bitmap>>(CenterCrop())
+        when (style) {
+            PlayerPreferences.PLAYER_BACKGROUND_GRADIENT -> transformations.add(AlbumColorBackdrop(radial = false))
+            PlayerPreferences.PLAYER_BACKGROUND_RADIAL -> transformations.add(AlbumColorBackdrop(radial = true))
+            else -> transformations.add(Blur(PlayerPreferences.getBlurRadius()))
+        }
         if (AlbumArtPreferences.isGreyscaleEnabled()) {
             transformations.add(Greyscale())
         }
-        transformations.add(VignetteTransformation())
+        if (style == PlayerPreferences.PLAYER_BACKGROUND_BLUR) {
+            transformations.add(VignetteTransformation())
+        }
 
         val target = object : CustomTarget<Bitmap>() {
             override fun onResourceReady(resource: Bitmap, transition: Transition<in Bitmap>?) {
@@ -1153,6 +1198,14 @@ abstract class BasePlayerFragment : MediaFragment() {
             }
             PlayerPreferences.WAVEFORM_MODE -> {
                 waveformSeekbar.waveformMode = PlayerPreferences.getWaveformMode()
+            }
+            PlayerPreferences.PLAYER_BACKGROUND,
+            PlayerPreferences.PLAYER_BLUR_STRENGTH -> {
+                updateBackdropScrim()
+                MediaPlaybackManager.getCurrentSong()?.let { loadBlurredBackdrop(it) }
+            }
+            PlayerPreferences.ALBUM_ART_TRANSITION -> {
+                applyAlbumArtTransition()
             }
             PlayerPreferences.PCM_INFO_MODE -> {
                 val audio = MediaPlaybackManager.getCurrentSong() ?: return

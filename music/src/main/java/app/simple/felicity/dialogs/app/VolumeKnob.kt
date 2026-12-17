@@ -20,6 +20,7 @@ import androidx.lifecycle.lifecycleScope
 import app.simple.felicity.databinding.DialogVolumeKnobBinding
 import app.simple.felicity.decorations.knobs.FelicityKnobListener
 import app.simple.felicity.dialogs.app.VolumeKnob.Companion.VOLUME_REPEAT_DELAY_MS
+import app.simple.felicity.engine.managers.PlaybackVolumeManager
 import app.simple.felicity.engine.usb.UsbDacDriver
 import app.simple.felicity.extensions.dialogs.ScopedBottomSheetFragment
 import app.simple.felicity.preferences.EqualizerPreferences
@@ -155,7 +156,13 @@ class VolumeKnob : ScopedBottomSheetFragment() {
             override fun onRotate(value: Float) {
                 // Map the 0..100 knob value to a stream index and emit — the collector deduplicates
                 // and serializes the actual AudioManager calls on a background thread.
-                volumeFlow.value = ((value / 100.0f) * maxVolume).roundToInt()
+                if (PlaybackVolumeManager.isDvcActive) {
+                    // Direct Volume Control: the knob is Felicity's own 0..100 volume while the
+                    // system volume stays pinned at maximum.
+                    PlaybackVolumeManager.setVolumeStep(value.roundToInt())
+                } else {
+                    volumeFlow.value = ((value / 100.0f) * maxVolume).roundToInt()
+                }
             }
 
             /**
@@ -473,6 +480,11 @@ class VolumeKnob : ScopedBottomSheetFragment() {
     }
 
     private fun raiseByFivePercent() {
+        if (PlaybackVolumeManager.isDvcActive) {
+            PlaybackVolumeManager.adjustVolumeStep(PlaybackVolumeManager.KEY_STEP)
+            setVolumeKnobPosition()
+            return
+        }
         val currentVolume = audioManager?.getStreamVolume(AudioManager.STREAM_MUSIC)?.toFloat() ?: 0f
         val maxVolume = audioManager?.getStreamMaxVolume(AudioManager.STREAM_MUSIC)?.toFloat() ?: 1f
         val newVolume = (currentVolume + 0.05f * maxVolume).coerceAtMost(maxVolume)
@@ -482,6 +494,11 @@ class VolumeKnob : ScopedBottomSheetFragment() {
     }
 
     private fun lowerByFivePercent() {
+        if (PlaybackVolumeManager.isDvcActive) {
+            PlaybackVolumeManager.adjustVolumeStep(-PlaybackVolumeManager.KEY_STEP)
+            setVolumeKnobPosition()
+            return
+        }
         val currentVolume = audioManager?.getStreamVolume(AudioManager.STREAM_MUSIC)?.toFloat() ?: 0f
         val maxVolume = audioManager?.getStreamMaxVolume(AudioManager.STREAM_MUSIC)?.toFloat() ?: 1f
         val newVolume = (currentVolume - 0.05f * maxVolume).coerceAtLeast(0f)
@@ -512,6 +529,10 @@ class VolumeKnob : ScopedBottomSheetFragment() {
     }
 
     private fun setVolumeKnobPosition() {
+        if (PlaybackVolumeManager.isDvcActive) {
+            binding.volumeKnobLayout.volumeKnob.setKnobPosition(PlaybackVolumeManager.getVolumeStep().toFloat())
+            return
+        }
         val current = audioManager?.getStreamVolume(AudioManager.STREAM_MUSIC)?.toFloat() ?: 0f
         val max = audioManager?.getStreamMaxVolume(AudioManager.STREAM_MUSIC)?.toFloat() ?: 1f
         binding.volumeKnobLayout.volumeKnob.setKnobPosition((current / max) * 100f)

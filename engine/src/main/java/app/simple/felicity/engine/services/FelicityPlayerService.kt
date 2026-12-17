@@ -45,7 +45,9 @@ import androidx.media3.session.SessionError
 import androidx.media3.session.SessionResult
 import app.simple.felicity.engine.R
 import app.simple.felicity.engine.audio.FelicityAudioSink
+import app.simple.felicity.engine.audio.OutputRoute
 import app.simple.felicity.engine.audio.SharedAudioMixer
+import app.simple.felicity.engine.managers.AudioFocusController
 import app.simple.felicity.engine.managers.AudioPipelineManager
 import app.simple.felicity.engine.managers.AudioProcessorManager
 import app.simple.felicity.engine.managers.CrossfadePlayerManager
@@ -53,6 +55,8 @@ import app.simple.felicity.engine.managers.EqualizerManager
 import app.simple.felicity.engine.managers.MediaPlaybackManager
 import app.simple.felicity.engine.managers.OutputProfileManager
 import app.simple.felicity.engine.managers.PlaybackStateManager
+import app.simple.felicity.engine.managers.PlaybackVolumeManager
+import app.simple.felicity.engine.managers.SystemAudioEffectsManager
 import app.simple.felicity.engine.managers.VisualizerManager
 import app.simple.felicity.engine.model.AudioPipelineSnapshot
 import app.simple.felicity.engine.notifications.PlaybackErrorNotifier
@@ -65,6 +69,7 @@ import app.simple.felicity.preferences.AppearancePreferences
 import app.simple.felicity.preferences.AudioPreferences
 import app.simple.felicity.preferences.EqualizerPreferences
 import app.simple.felicity.preferences.OutputProfilePreferences
+import app.simple.felicity.preferences.PlaybackPreferences
 import app.simple.felicity.preferences.PlayerPreferences
 import app.simple.felicity.preferences.ShufflePreferences
 import app.simple.felicity.preferences.UserInterfacePreferences
@@ -121,6 +126,29 @@ class FelicityPlayerService : MediaLibraryService(), SharedPreferences.OnSharedP
     // Helper property to access the active ExoPlayer to minimize diffs
     private val player: ExoPlayer
         get() = playerManager.activePlayer ?: throw IllegalStateException("Player not initialized")
+
+    /**
+     * The one audio focus owner for the whole engine. Neither crossfade player handles focus
+     * itself, so focus is requested once when playback starts and kept across track changes,
+     * instead of being dropped and requested again by the next player on every skip.
+     */
+    private val audioFocus: AudioFocusController by lazy {
+        AudioFocusController(this, object : AudioFocusController.Callbacks {
+            override fun isPlaybackRequested(): Boolean =
+                ::playerManager.isInitialized && playerManager.activePlayer?.playWhenReady == true
+
+            override fun pauseForFocusLoss() {
+                if (::playerManager.isInitialized) playerManager.activePlayer?.pause()
+            }
+
+            override fun resumeAfterFocusGain() {
+                if (::playerManager.isInitialized) playerManager.activePlayer?.play()
+            }
+        })
+    }
+
+    /** Re-checks the output once the route has settled after a device change. */
+    private var routeSettleJob: Job? = null
 
     private var renderersFactory: DefaultRenderersFactory? = null
 
@@ -403,6 +431,15 @@ class FelicityPlayerService : MediaLibraryService(), SharedPreferences.OnSharedP
             .setId("ExoPlayerServiceSession")
             .build()
 
+        // Direct Volume Control: the volume processor runs inside SharedAudioMixer; the session
+        // player reports Felicity's volume as a remote device while DVC is active, so it must
+        // hear about every DVC state or level change.
+        PlaybackVolumeManager.attach(this)
+        PlaybackVolumeManager.onDeviceVolumeStateChanged = { playerManager.notifyDeviceVolumeStateChanged() }
+
+        // Let the phone's Dolby Atmos, MiSound or a system equalizer attach to our session.
+        SystemAudioEffectsManager.openSession(this)
+
         // Set initial repeat button in the notification
         mediaSession?.setCustomLayout(listOf(buildRepeatCommandButton(PlayerPreferences.getRepeatMode())))
 
@@ -425,8 +462,10 @@ class FelicityPlayerService : MediaLibraryService(), SharedPreferences.OnSharedP
         // snapshot is refreshed whenever headphones or a BT device is connected / disconnected.
         currentOutputDevice = detectActiveOutputDevice()
         OutputProfileManager.onOutputDeviceChanged(currentOutputDevice)
+        PlaybackVolumeManager.onOutputDeviceChanged(currentOutputDevice)
         val audioManager = getSystemService(AUDIO_SERVICE) as AudioManager
         audioManager.registerAudioDeviceCallback(audioDeviceCallback, Handler(Looper.getMainLooper()))
+        audioFocus.setEnabled(true)
         // Best-effort Bluetooth codec readout for the pipeline dialog; refresh once the proxy binds.
         BluetoothCodecReader.start(this) { buildAndPushSnapshot() }
 
@@ -496,6 +535,7 @@ class FelicityPlayerService : MediaLibraryService(), SharedPreferences.OnSharedP
             // Apply Post-Mix Processors here so AudioTrack gets EQ/Visualizer if it falls back
             .setAudioProcessors(audioProcessorManager.getPostMixProcessors(AudioPreferences.isStereoDownmixForced()))
             .build()
+        applySystemEffectsSession(defaultAudioSink)
 
         val sharedMixer = SharedAudioMixer(FelicityAudioSink(
                 defaultSinkProvider = { defaultAudioSink },
@@ -512,6 +552,8 @@ class FelicityPlayerService : MediaLibraryService(), SharedPreferences.OnSharedP
             mediaSession?.player = newPlayer
         }
         playerManager.replayGainResolver = ::resolveReplayGainLinear
+        playerManager.autoCrossfadeMode = AudioPreferences.getCrossfadeMode()
+        playerManager.sharedMixer.setTargetSampleRate(AudioPreferences.getOutputSampleRate())
 
         // Set initial silence state based on preferences
         setSilenceState()
@@ -672,7 +714,10 @@ class FelicityPlayerService : MediaLibraryService(), SharedPreferences.OnSharedP
      * The preference store is NOT modified so the user's chosen decoder is kept intact.
      * If [failedItem] is null the call is a no-op (track already gone).
      */
-    private fun retryWithFfmpegFallback(failedItem: MediaItem?) {
+    private fun retryWithFfmpegFallback(
+            failedItem: MediaItem?,
+            extensionMode: Int = DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
+    ) {
         if (failedItem == null) {
             Log.w(TAG, "retryWithFfmpegFallback: no failed item, aborting.")
             ffmpegFallbackActive = false
@@ -695,12 +740,12 @@ class FelicityPlayerService : MediaLibraryService(), SharedPreferences.OnSharedP
          */
         val wasPlayWhenReady = player.playWhenReady || MediaPlaybackManager.isPlaybackActive()
 
-        // Temporarily force the FFmpeg extension without touching user preferences.
-        renderersFactory?.setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
+        // Temporarily switch decoders without touching user preferences.
+        renderersFactory?.setExtensionRendererMode(extensionMode)
 
         playerManager.release()
 
-        buildPlayerWithExtensionMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
+        buildPlayerWithExtensionMode(extensionMode)
 
         // Re-attach the session before touching the new player: between release() and this
         // line the session still references the player that was just torn down, and any
@@ -798,6 +843,7 @@ class FelicityPlayerService : MediaLibraryService(), SharedPreferences.OnSharedP
             .setAudioCapabilities(AudioCapabilities.getCapabilities(this))
             .setAudioProcessors(audioProcessorManager.getPostMixProcessors(AudioPreferences.isStereoDownmixForced()))
             .build()
+        applySystemEffectsSession(defaultAudioSink)
 
         val sharedMixer = SharedAudioMixer(FelicityAudioSink(
                 defaultSinkProvider = { defaultAudioSink },
@@ -814,6 +860,8 @@ class FelicityPlayerService : MediaLibraryService(), SharedPreferences.OnSharedP
             mediaSession?.player = newPlayer
         }
         playerManager.replayGainResolver = ::resolveReplayGainLinear
+        playerManager.autoCrossfadeMode = AudioPreferences.getCrossfadeMode()
+        playerManager.sharedMixer.setTargetSampleRate(AudioPreferences.getOutputSampleRate())
 
         setSilenceState()
         configureGaplessPlayback()
@@ -878,22 +926,44 @@ class FelicityPlayerService : MediaLibraryService(), SharedPreferences.OnSharedP
      * tag formats from EAC, foobar2000, MusicBrainz Picard, and mp3gain.
      */
     private fun parseReplayGainDb(audio: Audio, mode: String): Float {
-        val raw = if (mode == EqualizerPreferences.REPLAY_GAIN_MODE_ALBUM) {
-            audio.replayGainAlbumGain ?: audio.replayGainTrackGain
-        } else {
-            audio.replayGainTrackGain ?: audio.replayGainAlbumGain
-        } ?: return 0f
+        val album = mode == EqualizerPreferences.REPLAY_GAIN_MODE_ALBUM
+        val trackGain = parseGainTag(audio.replayGainTrackGain)
+        val albumGain = parseGainTag(audio.replayGainAlbumGain)
+        val usingAlbum = album && albumGain != null || !album && trackGain == null && albumGain != null
+        val gain = (if (usingAlbum) albumGain else trackGain)
+                ?: return EqualizerPreferences.getReplayGainUntaggedDb()
 
-        return try {
-            raw.trim()
-                .replace(Regex("(?i)\\s*dB$"), "")
-                .trim()
-                .toFloat()
-        } catch (_: NumberFormatException) {
-            Log.w(TAG, "Could not parse ReplayGain string: '$raw'")
-            0f
+        var db = gain + EqualizerPreferences.getReplayGainPreampDb()
+        if (EqualizerPreferences.isReplayGainPreventClipping()) {
+            // The peak tag is the loudest sample as a linear value (1.0 = full scale); never
+            // let the gain push that sample over full scale.
+            val peak = if (usingAlbum) {
+                parsePeakTag(audio.replayGainAlbumPeak) ?: parsePeakTag(audio.replayGainTrackPeak)
+            } else {
+                parsePeakTag(audio.replayGainTrackPeak) ?: parsePeakTag(audio.replayGainAlbumPeak)
+            }
+            if (peak != null) {
+                val maxDb = -20f * log10(peak)
+                if (db > maxDb) {
+                    Log.d(TAG, "ReplayGain peak-limited from ${db}dB to ${maxDb}dB (peak $peak)")
+                    db = maxDb
+                }
+            }
         }
+        return db
     }
+
+    /** Parses a ReplayGain gain tag such as "-6.54 dB"; null when missing or unreadable. */
+    private fun parseGainTag(raw: String?): Float? {
+        if (raw.isNullOrBlank()) return null
+        val value = raw.trim().replace(Regex("(?i)\\s*dB$"), "").trim().toFloatOrNull()
+        if (value == null) Log.w(TAG, "Could not parse ReplayGain string: '$raw'")
+        return value?.takeIf { it.isFinite() }
+    }
+
+    /** Parses a ReplayGain peak tag (linear, 1.0 = full scale); null when missing or not positive. */
+    private fun parsePeakTag(raw: String?): Float? =
+        raw?.trim()?.toFloatOrNull()?.takeIf { it.isFinite() && it > 0f }
 
     /**
      * Linear ReplayGain for [item], called on the main thread by the player manager. Returns 1.0
@@ -915,7 +985,7 @@ class FelicityPlayerService : MediaLibraryService(), SharedPreferences.OnSharedP
         serviceScope.launch(Dispatchers.IO) {
             try {
                 val audio = audioRepository.getAudioById(audioId)
-                val db = if (audio != null) parseReplayGainDb(audio, mode) else 0f
+                val db = if (audio != null) parseReplayGainDb(audio, mode) else EqualizerPreferences.getReplayGainUntaggedDb()
                 if (generation != replayGainGeneration) return@launch
                 if (replayGainDbCache.size >= REPLAY_GAIN_CACHE_LIMIT) replayGainDbCache.clear()
                 replayGainDbCache[mediaId] = db
@@ -999,6 +1069,13 @@ class FelicityPlayerService : MediaLibraryService(), SharedPreferences.OnSharedP
         }
 
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            if (playWhenReady && !audioFocus.requestFocus()) {
+                // Focus is held by something that cannot be interrupted, such as a call.
+                Log.i(TAG, "Audio focus denied; not starting playback.")
+                player.pause()
+                return
+            }
+
             if (!playWhenReady) {
                 // Silence the active native route (AAudio/Oboe) right now, on this thread,
                 // instead of waiting for the internal playback thread to get around to its
@@ -1063,6 +1140,7 @@ class FelicityPlayerService : MediaLibraryService(), SharedPreferences.OnSharedP
                     buildAndPushSnapshot()
                 }
                 Player.STATE_ENDED -> {
+                    audioFocus.abandonFocus()
                     // Only treat as a true "ended" event in REPEAT_OFF mode.
                     // For REPEAT_ONE / REPEAT_QUEUE, ExoPlayer loops automatically and
                     // STATE_ENDED is never actually reached.
@@ -1074,6 +1152,7 @@ class FelicityPlayerService : MediaLibraryService(), SharedPreferences.OnSharedP
                     savePlaybackStateToDatabase()
                 }
                 Player.STATE_IDLE -> {
+                    audioFocus.abandonFocus()
                     MediaPlaybackManager.notifyPlaybackState(MediaConstants.PLAYBACK_STOPPED)
                     stopPeriodicStateSaving()
                     stopSnapshotPulse()
@@ -1105,14 +1184,23 @@ class FelicityPlayerService : MediaLibraryService(), SharedPreferences.OnSharedP
                         // Restore user's original decoder choice silently (no pref write – just engine mode).
                         restoreDecoderMode(preFallbackDecoder)
                         skipOrRestartTrack()
-                    } else if (AudioPreferences.isFallbackToSoftwareDecoderEnabled()
-                            && AudioPreferences.getAudioDecoder() != AudioPreferences.FFMPEG) {
-                        // Primary decoder failed and fallback is enabled – try FFmpeg silently.
-                        Log.i(TAG, "Primary decoder failed; silently retrying '${failedItem?.mediaId}' with FFmpeg.")
-                        preFallbackDecoder = AudioPreferences.getAudioDecoder()
+                    } else if (AudioPreferences.isFallbackToSoftwareDecoderEnabled()) {
+                        // The chosen decoder failed: quietly try the other one before skipping.
+                        // Felicity's FFmpeg is the default, so this is usually FFmpeg -> Android.
+                        val primary = AudioPreferences.getAudioDecoder()
+                        val toAndroid = primary == AudioPreferences.FFMPEG
+                        Log.i(TAG, "Decoder failed; silently retrying '${failedItem?.mediaId}' with " +
+                                (if (toAndroid) "Android's decoders." else "FFmpeg."))
+                        preFallbackDecoder = primary
                         ffmpegFallbackActive = true
                         ffmpegFallbackItem = failedItem
-                        retryWithFfmpegFallback(failedItem)
+                        retryWithFfmpegFallback(
+                                failedItem,
+                                if (toAndroid) {
+                                    DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF
+                                } else {
+                                    DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
+                                })
                     } else {
                         // Fallback disabled, or already on FFmpeg – just skip.
                         Log.w(TAG, "Skipping track (fallback disabled or already using FFmpeg).")
@@ -1343,14 +1431,34 @@ class FelicityPlayerService : MediaLibraryService(), SharedPreferences.OnSharedP
         override fun onAudioDevicesAdded(addedDevices: Array<AudioDeviceInfo>) {
             currentOutputDevice = detectActiveOutputDevice()
             OutputProfileManager.onOutputDeviceChanged(currentOutputDevice)
+            PlaybackVolumeManager.onOutputDeviceChanged(currentOutputDevice)
             Log.d(TAG, "Audio device added: ${addedDevices.firstOrNull()?.productName}")
+            onOutputRouteChanged()
             buildAndPushSnapshot()
         }
 
         override fun onAudioDevicesRemoved(removedDevices: Array<AudioDeviceInfo>) {
             currentOutputDevice = detectActiveOutputDevice()
             OutputProfileManager.onOutputDeviceChanged(currentOutputDevice)
+            PlaybackVolumeManager.onOutputDeviceChanged(currentOutputDevice)
             Log.d(TAG, "Audio device removed: ${removedDevices.firstOrNull()?.productName}")
+            onOutputRouteChanged()
+            buildAndPushSnapshot()
+        }
+    }
+
+    /**
+     * The output device changed, so Follow Track may want another rate for the playing track.
+     * Android settles the new route a moment after the device appears, so look again shortly
+     * after as well.
+     */
+    private fun onOutputRouteChanged() {
+        if (!::playerManager.isInitialized) return
+        playerManager.sharedMixer.invalidateFollowRate()
+        routeSettleJob?.cancel()
+        routeSettleJob = serviceScope.launch(Dispatchers.Main) {
+            delay(ROUTE_SETTLE_MS.milliseconds)
+            if (::playerManager.isInitialized) playerManager.sharedMixer.invalidateFollowRate()
             buildAndPushSnapshot()
         }
     }
@@ -1367,6 +1475,7 @@ class FelicityPlayerService : MediaLibraryService(), SharedPreferences.OnSharedP
         override fun onUsbDacAttached(sampleRate: Int, channelCount: Int) {
             currentOutputDevice = detectActiveOutputDevice()
             OutputProfileManager.onOutputDeviceChanged(currentOutputDevice)
+            PlaybackVolumeManager.onOutputDeviceChanged(currentOutputDevice)
             Log.i(TAG, "USB DAC stream active — rebuilding pipeline snapshot " +
                     "(DAC negotiated at $sampleRate Hz / $channelCount ch)")
             buildAndPushSnapshot()
@@ -1375,6 +1484,7 @@ class FelicityPlayerService : MediaLibraryService(), SharedPreferences.OnSharedP
         override fun onUsbDacDetached() {
             currentOutputDevice = detectActiveOutputDevice()
             OutputProfileManager.onOutputDeviceChanged(currentOutputDevice)
+            PlaybackVolumeManager.onOutputDeviceChanged(currentOutputDevice)
             Log.i(TAG, "USB DAC stream stopped — reverting pipeline snapshot")
             buildAndPushSnapshot()
         }
@@ -1383,9 +1493,41 @@ class FelicityPlayerService : MediaLibraryService(), SharedPreferences.OnSharedP
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? = mediaSession
 
     override fun onSharedPreferenceChanged(sharedPreferences: SharedPreferences?, key: String?) {
+        if (PlaybackPreferences.isDvcKey(key)) {
+            PlaybackVolumeManager.onPreferenceChanged(key)
+            return
+        }
+
         when (key) {
+            AudioPreferences.SPATIAL_AUDIO -> {
+                val enabled = AudioPreferences.isSpatialAudioEnabled()
+                Log.d(TAG, "Spatial audio preference changed to: $enabled")
+                playerManager.setSpatialAudioEnabled(enabled)
+            }
+            AudioPreferences.SYSTEM_EFFECTS_SESSION -> {
+                Log.d(TAG, "System effects session preference changed to: ${AudioPreferences.isSystemEffectsSessionEnabled()}")
+                SystemAudioEffectsManager.onSessionPreferenceChanged(this)
+            }
             EqualizerPreferences.AUTO_REPLAY_GAIN_ENABLED,
+            EqualizerPreferences.REPLAY_GAIN_PREAMP_DB,
+            EqualizerPreferences.REPLAY_GAIN_UNTAGGED_DB,
+            EqualizerPreferences.REPLAY_GAIN_PREVENT_CLIPPING,
             EqualizerPreferences.REPLAY_GAIN_MODE -> onReplayGainPreferenceChanged()
+            EqualizerPreferences.BASS_FREQUENCY,
+            EqualizerPreferences.TREBLE_FREQUENCY -> {
+                Log.d(TAG, "Tone frequencies changed: bass ${EqualizerPreferences.getBassFrequency()} Hz, " +
+                        "treble ${EqualizerPreferences.getTrebleFrequency()} Hz")
+                audioProcessorManager.applyToneFrequencies()
+            }
+            AudioPreferences.OUTPUT_SAMPLE_RATE -> {
+                val rate = AudioPreferences.getOutputSampleRate()
+                Log.d(TAG, "Output sample rate changed to: ${if (rate == 0) "follow track" else "$rate Hz"}")
+                playerManager.sharedMixer.setTargetSampleRate(rate)
+            }
+            AudioPreferences.CROSSFADE_MODE -> {
+                playerManager.autoCrossfadeMode = AudioPreferences.getCrossfadeMode()
+                Log.d(TAG, "Crossfade mode changed to: ${playerManager.autoCrossfadeMode}")
+            }
             AudioPreferences.AUDIO_DECODER -> {
                 Log.d(TAG, "Audio decoder preference changed, switching decoder...")
                 switchDecoder()
@@ -1420,6 +1562,7 @@ class FelicityPlayerService : MediaLibraryService(), SharedPreferences.OnSharedP
             AudioPreferences.MONO_OUTPUT,
             AudioPreferences.CROSSFEED,
             AudioPreferences.OUTPUT_LIMITER,
+            AudioPreferences.DITHER_TYPE,
             AudioPreferences.DITHER -> {
                 Log.d(TAG, "Output stage preference changed: $key")
                 audioProcessorManager.applyOutputStages()
@@ -1579,6 +1722,8 @@ class FelicityPlayerService : MediaLibraryService(), SharedPreferences.OnSharedP
         // Unregister the audio-device-change callback so no stale reference is held after teardown.
         val audioManager = getSystemService(AUDIO_SERVICE) as AudioManager
         audioManager.unregisterAudioDeviceCallback(audioDeviceCallback)
+        routeSettleJob?.cancel()
+        audioFocus.abandonFocus()
         BluetoothCodecReader.stop()
 
         // Clear the snapshot so observers know the pipeline is no longer active.
@@ -1609,7 +1754,23 @@ class FelicityPlayerService : MediaLibraryService(), SharedPreferences.OnSharedP
         // so notifyDetached() won't cascade into DefaultAudioSink.release().
         UsbDacDriver.getInstance(applicationContext).detach()
 
+        // Nothing is playing anymore: give the system its volume back if DVC had pinned it,
+        // and tell system effects the session is gone.
+        PlaybackVolumeManager.detach()
+        SystemAudioEffectsManager.closeSession(this)
+
         super.onDestroy()
+    }
+
+    /**
+     * Gives the hardware sink Felicity's single output session so session-based system effects
+     * (the phone's Dolby Atmos panel, equalizers) attach to the audio Felicity actually plays.
+     */
+    private fun applySystemEffectsSession(sink: DefaultAudioSink) {
+        val sessionId = SystemAudioEffectsManager.getSessionId(this)
+        if (sessionId != C.AUDIO_SESSION_ID_UNSET) {
+            sink.setAudioSessionId(sessionId)
+        }
     }
 
     private fun savePlaybackStateToDatabase() {
@@ -1731,9 +1892,11 @@ class FelicityPlayerService : MediaLibraryService(), SharedPreferences.OnSharedP
         val inputFormat = currentAudioInputFormat
         val dspInputFormat = audioProcessorManager.nativeDspProcessor.currentInputFormat
 
-        val outputDevice = currentOutputDevice ?: detectActiveOutputDevice().also {
-            currentOutputDevice = it
-        }
+        // Where Android really sends media right now. Profile switching keeps using the ranked
+        // device in currentOutputDevice; the dialog must name the device that is playing.
+        val outputDevice = OutputRoute.routedDevice(this)
+            ?: currentOutputDevice
+            ?: detectActiveOutputDevice().also { currentOutputDevice = it }
 
         // Track metadata from the compressed source format
         val trackFormat = mimeTypeToFormatString(inputFormat?.containerMimeType ?: inputFormat?.sampleMimeType)
@@ -1748,9 +1911,26 @@ class FelicityPlayerService : MediaLibraryService(), SharedPreferences.OnSharedP
         val channels = inputFormat?.channelCount?.takeIf { it > 0 } ?: 0
 
         // Decoder info
+        // What the decoder hands to Felicity: "Float32" means it decoded straight into the
+        // float pipeline, "PCM 16-bit" means it was rounded to 16 bits first.
+        val decoderOut = when (val enc = playerManager.activeDecoderOutputEncoding) {
+            C.ENCODING_INVALID -> null
+            else -> pcmEncodingToFormatString(enc)
+        }
         val decoderLabel = when {
-            currentDecoderName.contains("ffmpeg", ignoreCase = true) -> "Felicity Native FFmpeg Decoder"
-            currentDecoderName.contains("c2.", ignoreCase = true) -> currentDecoderName
+            currentDecoderName.contains("ffmpeg", ignoreCase = true) -> {
+                // FFmpeg names itself "ffmpeg<version>-<codec>", e.g. "ffmpeg7.1-aac".
+                val codec = currentDecoderName.substringAfterLast('-', "").uppercase()
+                buildString {
+                    append("Felicity FFmpeg")
+                    if (codec.isNotEmpty()) append(" · ").append(codec)
+                    if (decoderOut != null) append(" → ").append(decoderOut)
+                }
+            }
+            currentDecoderName.contains("c2.", ignoreCase = true)
+                    || currentDecoderName.startsWith("OMX.", ignoreCase = true) -> {
+                "Android · $currentDecoderName" + (decoderOut?.let { " → $it" } ?: "")
+            }
             currentDecoderName != "Unknown" -> currentDecoderName
             AudioPreferences.getAudioDecoder() == AudioPreferences.FFMPEG -> "Felicity Native FFmpeg Decoder (pending)"
             else -> "Android Built-in (pending)"
@@ -1771,6 +1951,8 @@ class FelicityPlayerService : MediaLibraryService(), SharedPreferences.OnSharedP
         // disagree, the source rate IS the ground truth (ExoPlayer does not resample between
         // its decoder and our processor chain under standard conditions).
         val dspSampleRateHz = when {
+            // The DSP runs after the mixer, at the rate the output was opened at.
+            playerManager.sharedMixer.currentOutputRate > 0 -> playerManager.sharedMixer.currentOutputRate
             sampleRateHz > 0 && dspInputFormat.sampleRate == sampleRateHz -> dspInputFormat.sampleRate
             sampleRateHz > 0 -> sampleRateHz
             dspInputFormat.sampleRate > 0 -> dspInputFormat.sampleRate
@@ -1778,8 +1960,15 @@ class FelicityPlayerService : MediaLibraryService(), SharedPreferences.OnSharedP
         }
 
         // Output configuration from SharedAudioMixer (native resampler checks)
+        // The rate Felicity really sends out: what the mixer opened the hardware at. Under Follow
+        // Track that is not always the track's own rate (see OutputRoute.followRate).
         val targetSampleRate = playerManager.sharedMixer.targetSampleRate
-        val outputSampleRate = if (targetSampleRate > 0) targetSampleRate else dspSampleRateHz
+        val openedSampleRate = playerManager.sharedMixer.currentOutputRate
+        val outputSampleRate = when {
+            openedSampleRate > 0 -> openedSampleRate
+            targetSampleRate > 0 -> targetSampleRate
+            else -> dspSampleRateHz
+        }
 
         // DSP state
         val dspFormatStr = pcmEncodingToFormatString(dspInputFormat.encoding)
@@ -1819,7 +2008,7 @@ class FelicityPlayerService : MediaLibraryService(), SharedPreferences.OnSharedP
         val halNativeSampleRate = audioManager.getProperty(AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE)?.toIntOrNull() ?: 0
 
         // Hardware output device info
-        val deviceName = outputDevice?.productName?.toString() ?: "Unknown"
+        val deviceName = OutputRoute.displayName(outputDevice)
         val deviceBitDepthOut = getDeviceBitDepth(outputDevice, deviceBitDepthIn)
 
         // Determine the true physical output sample rate of the device.
@@ -1828,13 +2017,17 @@ class FelicityPlayerService : MediaLibraryService(), SharedPreferences.OnSharedP
         // 2. Otherwise, if the Android HAL reports a forced output mixer rate, the hardware runs at that rate.
         // 3. Otherwise, fall back to probing the audio device's supported rates list.
         val isDirectUsbPath = UsbDacManager.isActive
-        val deviceSampleRate = if (isDirectUsbPath) {
-            outputSampleRate
-        } else if (halNativeSampleRate > 0) {
-            halNativeSampleRate
-        } else {
-            getDeviceSampleRate(outputDevice, outputSampleRate)
+        val routeNativeSampleRate = OutputRoute.nativeRate(this)
+        val deviceSampleRate = when {
+            isDirectUsbPath -> outputSampleRate
+            routeNativeSampleRate > 0 -> routeNativeSampleRate
+            halNativeSampleRate > 0 -> halNativeSampleRate
+            else -> getDeviceSampleRate(outputDevice, outputSampleRate)
         }
+
+        // Who converts between Felicity's output rate and the device's: Oboe does it inside the
+        // app before audio reaches Android; on the other routes Android's mixer does.
+        val systemResampler = if (!isDirectUsbPath && FelicityAudioSink.isOboeStreamActive) "Oboe" else "Android"
 
         // Full resampler characterisation — requires deviceSampleRate to detect HAL-level resampling.
         // SW resampling: the native Kaiser Sinc resampler in SharedAudioMixer changes rate before AudioTrack.
@@ -1842,15 +2035,16 @@ class FelicityPlayerService : MediaLibraryService(), SharedPreferences.OnSharedP
         val swResampling = inputSampleRate > 0 && inputSampleRate != outputSampleRate
         val hwResampling = outputSampleRate > 0 && outputSampleRate != deviceSampleRate
         val resamplerType = when {
-            swResampling && hwResampling -> "SW + HW"
-            swResampling -> "Software (Native)"
-            hwResampling -> "Hardware (HAL)"
+            swResampling && hwResampling -> "Felicity + $systemResampler"
+            swResampling -> "Felicity"
+            hwResampling -> systemResampler
             else -> "None"
         }
         val resamplerQuality = when {
-            swResampling && hwResampling -> "Kaiser Sinc + HAL"
-            swResampling -> "Felicity Native Sinc"
-            hwResampling -> "HAL Native"
+            swResampling && hwResampling -> "Felicity sinc, then " +
+                    (if (systemResampler == "Oboe") "Oboe (medium)" else "Android mixer")
+            swResampling -> "Felicity sinc"
+            hwResampling -> if (systemResampler == "Oboe") "Oboe (medium)" else "Android mixer"
             else -> "Passthrough"
         }
         // Nyquist anti-aliasing cutoff = min rate in the chain ÷ 2
@@ -2495,6 +2689,9 @@ class FelicityPlayerService : MediaLibraryService(), SharedPreferences.OnSharedP
          * produces a snapshot, reducing duplicate pipeline updates from 6 to 1.
          */
         private const val SNAPSHOT_DEBOUNCE_MS = 200L
+
+        // How long after a device change the route is checked again for Follow Track.
+        private const val ROUTE_SETTLE_MS = 1500L
 
         /** Custom session command sent when the user taps the repeat button in the notification. */
         const val COMMAND_TOGGLE_REPEAT = "app.simple.felicity.TOGGLE_REPEAT"

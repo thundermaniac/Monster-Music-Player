@@ -147,6 +147,24 @@ object EqualizerPreferences {
     const val REPLAY_GAIN_MODE_TRACK = "track"
     const val REPLAY_GAIN_MODE_ALBUM = "album"
 
+    /** Float, dB. Extra gain added on top of every ReplayGain tag value. */
+    const val REPLAY_GAIN_PREAMP_DB = "eq_replay_gain_preamp_db"
+
+    /** Float, dB. Gain used for songs that have no ReplayGain tags at all. */
+    const val REPLAY_GAIN_UNTAGGED_DB = "eq_replay_gain_untagged_db"
+
+    /** Boolean, default true. Uses the peak tag to keep ReplayGain from pushing a song into clipping. */
+    const val REPLAY_GAIN_PREVENT_CLIPPING = "eq_replay_gain_prevent_clipping"
+
+    /** Float, Hz. Corner frequency of the bass tone control (low shelf). */
+    const val BASS_FREQUENCY = "eq_bass_frequency_hz"
+
+    /** Float, Hz. Corner frequency of the treble tone control (high shelf). */
+    const val TREBLE_FREQUENCY = "eq_treble_frequency_hz"
+
+    const val DEFAULT_BASS_FREQUENCY = 250f
+    const val DEFAULT_TREBLE_FREQUENCY = 4000f
+
     /**
      * Which equalizer UI mode is currently active: the classic 10-band graphic EQ or
      * the fully parametric EQ where the user controls each filter's frequency and Q.
@@ -545,6 +563,46 @@ object EqualizerPreferences {
     fun getReplayGainMode(): String {
         return SharedPreferences.getSharedPreferences().getString(REPLAY_GAIN_MODE, REPLAY_GAIN_MODE_TRACK)
             ?: REPLAY_GAIN_MODE_TRACK
+    }
+
+    fun setReplayGainPreampDb(db: Float) {
+        SharedPreferences.getSharedPreferences().edit { putFloat(REPLAY_GAIN_PREAMP_DB, db.coerceIn(-15f, 15f)) }
+    }
+
+    fun getReplayGainPreampDb(): Float {
+        return SharedPreferences.getSharedPreferences().getFloat(REPLAY_GAIN_PREAMP_DB, 0f).coerceIn(-15f, 15f)
+    }
+
+    fun setReplayGainUntaggedDb(db: Float) {
+        SharedPreferences.getSharedPreferences().edit { putFloat(REPLAY_GAIN_UNTAGGED_DB, db.coerceIn(-15f, 15f)) }
+    }
+
+    fun getReplayGainUntaggedDb(): Float {
+        return SharedPreferences.getSharedPreferences().getFloat(REPLAY_GAIN_UNTAGGED_DB, 0f).coerceIn(-15f, 15f)
+    }
+
+    fun setReplayGainPreventClipping(enabled: Boolean) {
+        SharedPreferences.getSharedPreferences().edit { putBoolean(REPLAY_GAIN_PREVENT_CLIPPING, enabled) }
+    }
+
+    fun isReplayGainPreventClipping(): Boolean {
+        return SharedPreferences.getSharedPreferences().getBoolean(REPLAY_GAIN_PREVENT_CLIPPING, true)
+    }
+
+    fun setBassFrequency(hz: Float) {
+        SharedPreferences.getSharedPreferences().edit { putFloat(BASS_FREQUENCY, hz.coerceIn(20f, 1000f)) }
+    }
+
+    fun getBassFrequency(): Float {
+        return SharedPreferences.getSharedPreferences().getFloat(BASS_FREQUENCY, DEFAULT_BASS_FREQUENCY).coerceIn(20f, 1000f)
+    }
+
+    fun setTrebleFrequency(hz: Float) {
+        SharedPreferences.getSharedPreferences().edit { putFloat(TREBLE_FREQUENCY, hz.coerceIn(1000f, 20000f)) }
+    }
+
+    fun getTrebleFrequency(): Float {
+        return SharedPreferences.getSharedPreferences().getFloat(TREBLE_FREQUENCY, DEFAULT_TREBLE_FREQUENCY).coerceIn(1000f, 20000f)
     }
 
     /**

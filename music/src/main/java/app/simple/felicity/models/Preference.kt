@@ -69,6 +69,9 @@ class Preference {
 
     val valueAsButtonGroupStateProvider: ButtonGroupState?
         get() = valueProvider?.get() as ButtonGroupState?
+
+    val valueAsKnobStateProvider: KnobState?
+        get() = valueProvider?.get() as KnobState?
 }
 
 

@@ -13,5 +13,6 @@ enum class PreferenceType {
     BUTTON_GROUP,
     NORMAL,
     LINK,
-    INFO
+    INFO,
+    KNOB
 }

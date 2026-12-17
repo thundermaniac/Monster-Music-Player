@@ -444,6 +444,20 @@ class FelicityPager @JvmOverloads constructor(
             if (pagerMode == PagerMode.CAROUSEL && width > 0) applyTranslations()
         }
 
+    /**
+     * Optional transition for full-width pages in [PagerMode.NORMAL] with horizontal sliding.
+     * The transformer receives each page and its distance from the center in page widths
+     * (0 = centered, ±1 = one page away). It runs after the slide translation is set, so it
+     * may shift, fade, scale or rotate the page. Set to `null` for the plain slide.
+     */
+    var pageTransformer: CarouselPageTransformer? = null
+        set(v) {
+            if (field === v) return
+            field = v
+            if (pagerMode == PagerMode.NORMAL) resetAllCardTransforms()
+            if (width > 0) applyTranslations()
+        }
+
     init {
         if (attrs != null) {
             context.withStyledAttributes(attrs, R.styleable.FelicityPager, 0, 0) {
@@ -940,6 +954,8 @@ class FelicityPager @JvmOverloads constructor(
             applyTranslationTo(view, pos, w)
             if (pagerMode == PagerMode.CAROUSEL && pos != WRAP_PAGE_KEY) {
                 applyCarouselTransform(view)
+            } else if (pagerMode == PagerMode.NORMAL && pos != WRAP_PAGE_KEY) {
+                applyNormalTransform(view, w)
             }
         }
         if (pagerMode == PagerMode.CAROUSEL) updateSidePageVisibility()
@@ -1009,6 +1025,23 @@ class FelicityPager @JvmOverloads constructor(
     }
 
     /**
+     * Runs [pageTransformer] on a full-width page. The page's slide offset (already set by
+     * [applyTranslationTo]) is turned into a position in page widths before the transformer
+     * may change it, so every frame starts again from the plain slide.
+     */
+    private fun applyNormalTransform(view: View, w: Int) {
+        val transformer = pageTransformer ?: return
+        if (slideDirection != SlideDirection.HORIZONTAL || w <= 0) return
+        view.scaleX = 1f
+        view.scaleY = 1f
+        view.alpha = 1f
+        view.rotationY = 0f
+        view.translationZ = 0f
+        view.resetPivot()
+        transformer.transformPage(view, view.translationX / w)
+    }
+
+    /**
      * Resets the visual transform properties (scale, alpha, rotation) on every currently
      * active card back to their neutral defaults. This is used when leaving carousel mode
      * so pages look completely normal in the standard full-width layout.
@@ -1019,6 +1052,8 @@ class FelicityPager @JvmOverloads constructor(
             view.scaleY = 1f
             view.alpha = 1f
             view.rotationY = 0f
+            view.translationZ = 0f
+            view.resetPivot()
         }
     }
 

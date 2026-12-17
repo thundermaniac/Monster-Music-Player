@@ -20,12 +20,14 @@
             android:layout_weight="1"
             android:layout_height="wrap_content"
             android:textSize="@dimen/text_size_36"
+            app:autoSizeTextType="uniform"
+            app:autoSizeMinTextSize="@dimen/text_size_18"
+            app:autoSizeMaxTextSize="@dimen/text_size_36"
+            app:autoSizeStepGranularity="1sp"
             android:text="@string/folders_hierarchy"
             android:maxLines="1"
-            android:singleLine="true"
             android:layout_gravity="center_vertical"
-            android:ellipsize="marquee"
-            android:marqueeRepeatLimit="marquee_forever"
+            android:ellipsize="end"
             app:appFontStyle="black"
             app:textColorStyle="primary" />
 

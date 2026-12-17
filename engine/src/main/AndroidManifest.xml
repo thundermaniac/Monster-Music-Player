@@ -20,6 +20,20 @@
         android:name="android.hardware.usb.host"
         android:required="false" />
 
+    <!-- Lets SystemAudioEffectsManager find the phone's effects panel (Dolby Atmos,
+         system equalizer) and the Dolby or sound apps it falls back to. -->
+    <queries>
+        <intent>
+            <action android:name="android.media.action.DISPLAY_AUDIO_EFFECT_CONTROL_PANEL" />
+        </intent>
+        <package android:name="com.dolby.daxappui" />
+        <package android:name="com.dolby.ds1appUI" />
+        <package android:name="com.dolby.daxservice" />
+        <package android:name="com.motorola.dolby.dolbyui" />
+        <package android:name="com.miui.misound" />
+        <package android:name="com.sec.android.app.soundalive" />
+    </queries>
+
     <application>
 
         <!-- Android Auto: declares this app as a media app (browse tree is served by

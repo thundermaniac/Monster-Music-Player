@@ -9,6 +9,7 @@ import app.simple.felicity.databinding.AdapterPreferenceButtonGroupBinding
 import app.simple.felicity.databinding.AdapterPreferenceDialogBinding
 import app.simple.felicity.databinding.AdapterPreferenceHeaderBinding
 import app.simple.felicity.databinding.AdapterPreferenceInfoBinding
+import app.simple.felicity.databinding.AdapterPreferenceKnobBinding
 import app.simple.felicity.databinding.AdapterPreferenceLinkBinding
 import app.simple.felicity.databinding.AdapterPreferenceNormalBinding
 import app.simple.felicity.databinding.AdapterPreferencePanelBinding
@@ -17,6 +18,7 @@ import app.simple.felicity.databinding.AdapterPreferenceSliderBinding
 import app.simple.felicity.databinding.AdapterPreferenceSubHeaderBinding
 import app.simple.felicity.databinding.AdapterPreferenceSwitchBinding
 import app.simple.felicity.databinding.AdapterPreferenceWarningBinding
+import app.simple.felicity.decorations.knobs.FelicityKnobListener
 import app.simple.felicity.decorations.overscroll.VerticalListViewHolder
 import app.simple.felicity.decorations.seekbars.FelicitySeekbar
 import app.simple.felicity.enums.PreferenceType
@@ -74,6 +76,9 @@ class GenericPreferencesAdapter(
             }
             VIEW_TYPE_LINK -> {
                 Link(AdapterPreferenceLinkBinding.inflate(LayoutInflater.from(parent.context), parent, false))
+            }
+            VIEW_TYPE_KNOB -> {
+                Knob(AdapterPreferenceKnobBinding.inflate(LayoutInflater.from(parent.context), parent, false))
             }
             VIEW_TYPE_INFO -> {
                 Info(AdapterPreferenceInfoBinding.inflate(LayoutInflater.from(parent.context), parent, false))
@@ -202,6 +207,10 @@ class GenericPreferencesAdapter(
                 if (preference.icon != -1) {
                     holder.binding.icon.setImageResource(preference.icon)
                 }
+                // setChecked() calls the change listener, and a recycled row still holds the
+                // listener of the row it showed before. Clear it first, or scrolling would write
+                // this row's value into another row's setting.
+                holder.binding.switchToggle.setOnCheckedChangeListener(null)
                 holder.binding.switchToggle.setChecked(preference.valueAsBooleanProvider ?: false, false)
 
                 holder.binding.switchToggle.setOnCheckedChangeListener { switch, isChecked ->
@@ -212,6 +221,47 @@ class GenericPreferencesAdapter(
 
                 holder.binding.container.setOnClickListener {
                     holder.binding.switchToggle.toggle()
+                }
+
+                holder.binding.title.highlight()
+                holder.binding.summary.highlight()
+            }
+            is Knob -> {
+                val preference = preferences[position]
+                val state = preference.valueAsKnobStateProvider
+                    ?: throw IllegalStateException("KnobState cannot be null for knob preference")
+
+                holder.binding.title.setText(preference.title)
+                holder.binding.summary.setSummary(preference)
+                if (preference.icon != -1) {
+                    holder.binding.icon.setImageResource(preference.icon)
+                }
+
+                val knob = holder.binding.knob
+                knob.centerSnapEnabled = state.centerSnap
+                knob.setTickTexts(state.startLabel, state.endLabel)
+                var lastValue = state.value
+                knob.setListener(object : FelicityKnobListener {
+                    override fun onIncrement(value: Float) {}
+
+                    override fun onRotate(value: Float) {
+                        val v = state.fromKnob(value)
+                        if (v != lastValue) {
+                            lastValue = v
+                            state.onChange(v)
+                        }
+                    }
+
+                    override fun onLabel(value: Float): String = state.label(state.fromKnob(value))
+                })
+                knob.setKnobPosition(state.toKnob(state.value), animate = false)
+
+                // Long press anywhere on the row puts the value back to its default.
+                holder.binding.container.setOnLongClickListener {
+                    lastValue = state.default
+                    state.onChange(state.default)
+                    knob.setKnobPosition(state.toKnob(state.default), animate = true)
+                    true
                 }
 
                 holder.binding.title.highlight()
@@ -318,6 +368,7 @@ class GenericPreferencesAdapter(
             PreferenceType.NORMAL -> VIEW_TYPE_NORMAL
             PreferenceType.LINK -> VIEW_TYPE_LINK
             PreferenceType.INFO -> VIEW_TYPE_INFO
+            PreferenceType.KNOB -> VIEW_TYPE_KNOB
             else -> throw IllegalArgumentException("Unknown view type at position $position")
         }
     }
@@ -355,6 +406,8 @@ class GenericPreferencesAdapter(
     inner class Link(val binding: AdapterPreferenceLinkBinding) : VerticalListViewHolder(binding.root)
 
     inner class Info(val binding: AdapterPreferenceInfoBinding) : VerticalListViewHolder(binding.root)
+
+    inner class Knob(val binding: AdapterPreferenceKnobBinding) : VerticalListViewHolder(binding.root)
 
     private fun TextView.setSummary(preference: Preference) {
         when (preference.summary) {
@@ -396,5 +449,6 @@ class GenericPreferencesAdapter(
         const val VIEW_TYPE_NORMAL = 10
         const val VIEW_TYPE_LINK = 11
         const val VIEW_TYPE_INFO = 12
+        const val VIEW_TYPE_KNOB = 13
     }
 }

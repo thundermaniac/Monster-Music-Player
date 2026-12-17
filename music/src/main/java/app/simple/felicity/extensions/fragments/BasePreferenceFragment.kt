@@ -9,6 +9,7 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
+import android.widget.Toast
 import androidx.core.net.toUri
 import androidx.lifecycle.lifecycleScope
 import app.simple.felicity.BuildConfig
@@ -21,7 +22,9 @@ import app.simple.felicity.decorations.popups.SharedScrollViewPopup
 import app.simple.felicity.decorations.seekbars.FelicitySeekbar
 import app.simple.felicity.decorations.toggles.FelicitySwitch
 import app.simple.felicity.decorations.views.AppHeader
+import app.simple.felicity.engine.managers.SystemAudioEffectsManager
 import app.simple.felicity.enums.PreferenceType
+import app.simple.felicity.models.KnobState
 import app.simple.felicity.models.Preference
 import app.simple.felicity.models.SeekbarState
 import app.simple.felicity.preferences.AccessibilityPreferences
@@ -33,6 +36,7 @@ import app.simple.felicity.preferences.ConfigurationPreferences
 import app.simple.felicity.preferences.EqualizerPreferences
 import app.simple.felicity.preferences.OutputProfilePreferences
 import app.simple.felicity.preferences.LibraryPreferences
+import app.simple.felicity.preferences.PlaybackPreferences
 import app.simple.felicity.preferences.PlayerPreferences
 import app.simple.felicity.preferences.UserInterfacePreferences
 import app.simple.felicity.repository.repositories.SongStatRepository
@@ -50,6 +54,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.roundToInt
 import java.util.function.Supplier
 
@@ -479,6 +484,132 @@ abstract class BasePreferenceFragment : MediaFragment() {
                 }
         )
 
+        val playerBackground = Preference(
+                title = R.string.player_background,
+                summary = R.string.player_background_summary,
+                icon = R.drawable.ic_image,
+                type = PreferenceType.POPUP,
+                valueProvider = {
+                    when (PlayerPreferences.getPlayerBackground()) {
+                        PlayerPreferences.PLAYER_BACKGROUND_BLUR -> getString(R.string.background_blurred_art)
+                        PlayerPreferences.PLAYER_BACKGROUND_GRADIENT -> getString(R.string.background_gradient)
+                        PlayerPreferences.PLAYER_BACKGROUND_RADIAL -> getString(R.string.background_radial_glow)
+                        PlayerPreferences.PLAYER_BACKGROUND_PLAIN -> getString(R.string.background_plain)
+                        else -> getString(R.string.background_blurred_art)
+                    }
+                },
+                onPreferenceAction = { view, callback ->
+                    SharedScrollViewPopup(
+                            container = requireContainerView(),
+                            anchorView = view,
+                            menuItems = listOf(
+                                    PopupMenuItem(title = R.string.background_blurred_art, summary = getString(R.string.background_blurred_art_desc)),
+                                    PopupMenuItem(title = R.string.background_gradient, summary = getString(R.string.background_gradient_desc)),
+                                    PopupMenuItem(title = R.string.background_radial_glow, summary = getString(R.string.background_radial_glow_desc)),
+                                    PopupMenuItem(title = R.string.background_plain, summary = getString(R.string.background_plain_desc))
+                            ),
+                            onMenuItemClick = {
+                                val value = when (it) {
+                                    R.string.background_blurred_art -> PlayerPreferences.PLAYER_BACKGROUND_BLUR
+                                    R.string.background_gradient -> PlayerPreferences.PLAYER_BACKGROUND_GRADIENT
+                                    R.string.background_radial_glow -> PlayerPreferences.PLAYER_BACKGROUND_RADIAL
+                                    R.string.background_plain -> PlayerPreferences.PLAYER_BACKGROUND_PLAIN
+                                    else -> null
+                                }
+                                if (value != null) {
+                                    PlayerPreferences.setPlayerBackground(value)
+                                    (view as TextView).text = getString(it)
+                                }
+                            },
+                            onDismiss = {}
+                    ).show()
+                }
+        )
+
+        val backgroundBlur = Preference(
+                title = R.string.background_blur,
+                summary = R.string.background_blur_summary,
+                icon = R.drawable.ic_water_drop,
+                type = PreferenceType.POPUP,
+                valueProvider = {
+                    when (PlayerPreferences.getBlurStrength()) {
+                        PlayerPreferences.BLUR_STRENGTH_LIGHT -> getString(R.string.light)
+                        PlayerPreferences.BLUR_STRENGTH_MEDIUM -> getString(R.string.medium)
+                        PlayerPreferences.BLUR_STRENGTH_STRONG -> getString(R.string.strong)
+                        else -> getString(R.string.light)
+                    }
+                },
+                onPreferenceAction = { view, callback ->
+                    SharedScrollViewPopup(
+                            container = requireContainerView(),
+                            anchorView = view,
+                            menuItems = listOf(
+                                    PopupMenuItem(title = R.string.light),
+                                    PopupMenuItem(title = R.string.medium),
+                                    PopupMenuItem(title = R.string.strong)
+                            ),
+                            onMenuItemClick = {
+                                val value = when (it) {
+                                    R.string.light -> PlayerPreferences.BLUR_STRENGTH_LIGHT
+                                    R.string.medium -> PlayerPreferences.BLUR_STRENGTH_MEDIUM
+                                    R.string.strong -> PlayerPreferences.BLUR_STRENGTH_STRONG
+                                    else -> null
+                                }
+                                if (value != null) {
+                                    PlayerPreferences.setBlurStrength(value)
+                                    (view as TextView).text = getString(it)
+                                }
+                            },
+                            onDismiss = {}
+                    ).show()
+                }
+        )
+
+        val albumArtTransition = Preference(
+                title = R.string.album_art_transition,
+                summary = R.string.album_art_transition_summary,
+                icon = R.drawable.ic_swipe,
+                type = PreferenceType.POPUP,
+                valueProvider = {
+                    when (PlayerPreferences.getAlbumArtTransition()) {
+                        PlayerPreferences.TRANSITION_SLIDE -> getString(R.string.slide)
+                        PlayerPreferences.TRANSITION_FADE -> getString(R.string.fade)
+                        PlayerPreferences.TRANSITION_CUBE -> getString(R.string.cube)
+                        PlayerPreferences.TRANSITION_DEPTH -> getString(R.string.depth)
+                        PlayerPreferences.TRANSITION_FLIP -> getString(R.string.flip)
+                        else -> getString(R.string.slide)
+                    }
+                },
+                onPreferenceAction = { view, callback ->
+                    SharedScrollViewPopup(
+                            container = requireContainerView(),
+                            anchorView = view,
+                            menuItems = listOf(
+                                    PopupMenuItem(title = R.string.slide),
+                                    PopupMenuItem(title = R.string.fade),
+                                    PopupMenuItem(title = R.string.cube),
+                                    PopupMenuItem(title = R.string.depth),
+                                    PopupMenuItem(title = R.string.flip)
+                            ),
+                            onMenuItemClick = {
+                                val value = when (it) {
+                                    R.string.slide -> PlayerPreferences.TRANSITION_SLIDE
+                                    R.string.fade -> PlayerPreferences.TRANSITION_FADE
+                                    R.string.cube -> PlayerPreferences.TRANSITION_CUBE
+                                    R.string.depth -> PlayerPreferences.TRANSITION_DEPTH
+                                    R.string.flip -> PlayerPreferences.TRANSITION_FLIP
+                                    else -> null
+                                }
+                                if (value != null) {
+                                    PlayerPreferences.setAlbumArtTransition(value)
+                                    (view as TextView).text = getString(it)
+                                }
+                            },
+                            onDismiss = {}
+                    ).show()
+                }
+        )
+
         val lyricsToggle = Preference(
                 title = R.string.lyrics,
                 summary = R.string.show_lyrics_summary,
@@ -621,6 +752,9 @@ abstract class BasePreferenceFragment : MediaFragment() {
         preferences.add(homeInterface)
         preferences.add(playerHeader)
         preferences.add(playerInterface)
+        preferences.add(playerBackground)
+        preferences.add(backgroundBlur)
+        preferences.add(albumArtTransition)
         preferences.add(lyricsToggle)
         preferences.add(stackMediaControlsToggle)
         preferences.add(showForwardAndRewindButtons)
@@ -867,14 +1001,13 @@ abstract class BasePreferenceFragment : MediaFragment() {
 
         val currentDecoder = Preference(
                 title = R.string.decoder,
-                summary = R.string.audio_pipeline_summary,
+                summary = R.string.decoder_choice_summary,
                 icon = R.drawable.ic_memory,
                 type = PreferenceType.POPUP,
                 valueProvider = {
                     when (AudioPreferences.getAudioDecoder()) {
-                        AudioPreferences.LOCAL_DECODER -> getString(R.string.system_hardware)
-                        AudioPreferences.FFMPEG -> getString(R.string.ffmpeg)
-                        else -> getString(R.string.system_hardware)
+                        AudioPreferences.LOCAL_DECODER -> getString(R.string.decoder_android)
+                        else -> getString(R.string.decoder_felicity)
                     }
                 },
                 onPreferenceAction = { view, callback ->
@@ -882,18 +1015,18 @@ abstract class BasePreferenceFragment : MediaFragment() {
                             container = requireContainerView(),
                             anchorView = view,
                             menuItems = listOf(
-                                    PopupMenuItem(title = R.string.system_hardware),
-                                    PopupMenuItem(title = R.string.ffmpeg)
+                                    PopupMenuItem(title = R.string.decoder_felicity, summary = getString(R.string.decoder_felicity_summary)),
+                                    PopupMenuItem(title = R.string.decoder_android, summary = getString(R.string.decoder_android_summary))
                             ),
                             onMenuItemClick = {
                                 when (it) {
-                                    R.string.system_hardware -> {
+                                    R.string.decoder_android -> {
                                         AudioPreferences.setAudioDecoder(AudioPreferences.LOCAL_DECODER)
-                                        (view as TextView).text = getString(R.string.system_hardware)
+                                        (view as TextView).text = getString(R.string.decoder_android)
                                     }
-                                    R.string.ffmpeg -> {
+                                    R.string.decoder_felicity -> {
                                         AudioPreferences.setAudioDecoder(AudioPreferences.FFMPEG)
-                                        (view as TextView).text = getString(R.string.ffmpeg)
+                                        (view as TextView).text = getString(R.string.decoder_felicity)
                                     }
                                 }
                             },
@@ -1141,43 +1274,214 @@ abstract class BasePreferenceFragment : MediaFragment() {
                 }
         )
 
-        val cutoffChoices = listOf(0.90f, 0.93f, 0.95f, 0.97f, 0.99f)
-        fun cutoffLabel(value: Float): String = String.format(Locale.US, "%d%%", (value * 100f).roundToInt())
+        /** A row with a round knob for a numeric value; the state is rebuilt on every bind. */
+        fun knobRow(title: Int, summary: Int, icon: Int, state: () -> KnobState) = Preference(
+                title = title,
+                summary = summary,
+                icon = icon,
+                type = PreferenceType.KNOB,
+                valueProvider = Supplier { state() },
+                onPreferenceAction = null
+        )
 
-        val resamplerCutoffPopup = Preference(
-                title = R.string.resampler_cutoff,
+        fun dbKnobLabel(db: Float): String =
+            if (abs(db) < 0.05f) "0 dB" else String.format(Locale.US, "%+.1f dB", db)
+
+        fun hzKnobLabel(hz: Float): String = if (hz >= 1000f) {
+            String.format(Locale.US, "%.1f kHz", hz / 1000f)
+        } else {
+            String.format(Locale.US, "%.0f Hz", hz)
+        }
+
+        val resamplerCutoffPopup = knobRow(
+                title = R.string.resampler_cutoff_title,
                 summary = R.string.resampler_cutoff_summary,
-                icon = R.drawable.ic_graphic_eq,
+                icon = R.drawable.ic_graphic_eq
+        ) {
+            KnobState(
+                    value = AudioPreferences.getResamplerCutoff(),
+                    min = 0.80f,
+                    max = 0.995f,
+                    default = AudioPreferences.DEFAULT_RESAMPLER_CUTOFF,
+                    step = 0.005f,
+                    startLabel = "80%",
+                    endLabel = "99.5%",
+                    label = { String.format(Locale.US, "%.1f%%", it * 100f) },
+                    onChange = { AudioPreferences.setResamplerCutoff(it) }
+            )
+        }
+
+        /** A popup row whose choices are plain labels; [onPick] gets the chosen position. */
+        fun choicePopup(title: Int, summary: Int, icon: Int, labels: () -> List<String>,
+                        current: () -> Int, onPick: (Int) -> Unit) = Preference(
+                title = title,
+                summary = summary,
+                icon = icon,
                 type = PreferenceType.POPUP,
                 valueProvider = {
-                    cutoffLabel(AudioPreferences.getResamplerCutoff())
+                    val l = labels()
+                    l.getOrElse(current()) { l.first() }
                 },
                 onPreferenceAction = { view, _ ->
+                    val l = labels()
                     SharedScrollViewPopup(
                             container = requireContainerView(),
                             anchorView = view,
-                            menuItems = cutoffChoices.map { PopupMenuItem(title = cutoffLabel(it)) },
+                            menuItems = l.map { PopupMenuItem(title = it) },
                             onMenuItemClick = { index ->
-                                // Items are labels, so the callback receives the item's position.
-                                val value = cutoffChoices.getOrNull(index) ?: AudioPreferences.DEFAULT_RESAMPLER_CUTOFF
-                                AudioPreferences.setResamplerCutoff(value)
-                                (view as TextView).text = cutoffLabel(value)
+                                if (index in l.indices) {
+                                    onPick(index)
+                                    (view as TextView).text = l[index]
+                                }
                             },
                             onDismiss = {}
                     ).show()
                 }
         )
 
-        val ditherToggle = Preference(
+        fun hzLabel(hz: Float): String = if (hz >= 1000f) {
+            String.format(Locale.US, if (hz % 1000f == 0f) "%.0f kHz" else "%.1f kHz", hz / 1000f)
+        } else {
+            String.format(Locale.US, "%.0f Hz", hz)
+        }
+
+        val ditherTypes = intArrayOf(
+                AudioPreferences.DITHER_TYPE_OFF,
+                AudioPreferences.DITHER_TYPE_RECTANGULAR,
+                AudioPreferences.DITHER_TYPE_TRIANGULAR,
+                AudioPreferences.DITHER_TYPE_TRIANGULAR_HP,
+                AudioPreferences.DITHER_TYPE_SHAPED_LIPSHITZ,
+                AudioPreferences.DITHER_TYPE_SHAPED_F_WEIGHTED,
+                AudioPreferences.DITHER_TYPE_SHAPED_MODIFIED_E,
+                AudioPreferences.DITHER_TYPE_SHAPED_IMPROVED_E
+        )
+        val ditherLabels = intArrayOf(
+                R.string.off,
+                R.string.dither_rectangular,
+                R.string.dither_triangular,
+                R.string.dither_triangular_hp,
+                R.string.dither_shaped_lipshitz,
+                R.string.dither_shaped_f_weighted,
+                R.string.dither_shaped_modified_e,
+                R.string.dither_shaped_improved_e
+        )
+
+        val ditherToggle = choicePopup(
                 title = R.string.dither,
                 summary = R.string.dither_summary,
                 icon = R.drawable.ic_tonality,
+                labels = { ditherLabels.map { getString(it) } },
+                current = { ditherTypes.indexOf(AudioPreferences.getDitherType()).coerceAtLeast(0) },
+                onPick = { AudioPreferences.setDitherType(ditherTypes[it]) }
+        )
+
+        val outputSampleRatePopup = choicePopup(
+                title = R.string.output_sample_rate,
+                summary = R.string.output_sample_rate_summary,
+                icon = R.drawable.ic_waves,
+                labels = {
+                    AudioPreferences.OUTPUT_SAMPLE_RATES.map {
+                        if (it == AudioPreferences.OUTPUT_SAMPLE_RATE_FOLLOW) getString(R.string.follow_track)
+                        else hzLabel(it.toFloat())
+                    }
+                },
+                current = { AudioPreferences.OUTPUT_SAMPLE_RATES.indexOf(AudioPreferences.getOutputSampleRate()).coerceAtLeast(0) },
+                onPick = { AudioPreferences.setOutputSampleRate(AudioPreferences.OUTPUT_SAMPLE_RATES[it]) }
+        )
+
+        val toneHeader = Preference(type = PreferenceType.SUB_HEADER, title = R.string.tone_controls)
+
+        val bassFrequencyPopup = knobRow(
+                title = R.string.bass_frequency,
+                summary = R.string.bass_frequency_summary,
+                icon = R.drawable.ic_tune
+        ) {
+            KnobState(
+                    value = EqualizerPreferences.getBassFrequency(),
+                    min = 30f,
+                    max = 500f,
+                    default = EqualizerPreferences.DEFAULT_BASS_FREQUENCY,
+                    step = 5f,
+                    logarithmic = true,
+                    startLabel = "30",
+                    endLabel = "500",
+                    label = { hzKnobLabel(it) },
+                    onChange = { EqualizerPreferences.setBassFrequency(it) }
+            )
+        }
+
+        val trebleFrequencyPopup = knobRow(
+                title = R.string.treble_frequency,
+                summary = R.string.treble_frequency_summary,
+                icon = -1
+        ) {
+            KnobState(
+                    value = EqualizerPreferences.getTrebleFrequency(),
+                    min = 1000f,
+                    max = 16000f,
+                    default = EqualizerPreferences.DEFAULT_TREBLE_FREQUENCY,
+                    step = 100f,
+                    logarithmic = true,
+                    startLabel = "1k",
+                    endLabel = "16k",
+                    label = { hzKnobLabel(it) },
+                    onChange = { EqualizerPreferences.setTrebleFrequency(it) }
+            )
+        }
+
+        val crossfadeModes = intArrayOf(
+                AudioPreferences.CROSSFADE_MODE_ALWAYS,
+                AudioPreferences.CROSSFADE_MODE_SHUFFLE_ONLY,
+                AudioPreferences.CROSSFADE_MODE_SKIP_SAME_ALBUM
+        )
+        val crossfadeModePopup = choicePopup(
+                title = R.string.crossfade_mode,
+                summary = R.string.crossfade_mode_summary,
+                icon = -1,
+                labels = {
+                    listOf(getString(R.string.crossfade_mode_always),
+                           getString(R.string.crossfade_mode_shuffle),
+                           getString(R.string.crossfade_mode_skip_album))
+                },
+                current = { crossfadeModes.indexOf(AudioPreferences.getCrossfadeMode()).coerceAtLeast(0) },
+                onPick = { AudioPreferences.setCrossfadeMode(crossfadeModes[it]) }
+        )
+
+        fun gainKnob(value: () -> Float, set: (Float) -> Unit) = KnobState(
+                value = value(),
+                min = -15f,
+                max = 15f,
+                default = 0f,
+                step = 0.5f,
+                centerSnap = true,
+                startLabel = "-15",
+                endLabel = "+15",
+                label = { dbKnobLabel(it) },
+                onChange = set
+        )
+
+        val replayGainPreampPopup = knobRow(
+                title = R.string.replay_gain_preamp,
+                summary = R.string.replay_gain_preamp_summary,
+                icon = -1
+        ) { gainKnob(EqualizerPreferences::getReplayGainPreampDb, EqualizerPreferences::setReplayGainPreampDb) }
+
+        val replayGainUntaggedPopup = knobRow(
+                title = R.string.replay_gain_untagged,
+                summary = R.string.replay_gain_untagged_summary,
+                icon = -1
+        ) { gainKnob(EqualizerPreferences::getReplayGainUntaggedDb, EqualizerPreferences::setReplayGainUntaggedDb) }
+
+        val replayGainClippingToggle = Preference(
+                title = R.string.replay_gain_prevent_clipping,
+                summary = R.string.replay_gain_prevent_clipping_summary,
+                icon = -1,
                 type = PreferenceType.SWITCH,
                 onPreferenceAction = { view, _ ->
-                    AudioPreferences.setDither((view as FelicitySwitch).isChecked)
+                    EqualizerPreferences.setReplayGainPreventClipping((view as FelicitySwitch).isChecked)
                 },
                 valueProvider = Supplier {
-                    AudioPreferences.isDitherEnabled()
+                    EqualizerPreferences.isReplayGainPreventClipping()
                 }
         )
 
@@ -1233,6 +1537,116 @@ abstract class BasePreferenceFragment : MediaFragment() {
                 }
         )
 
+        // ---- Volume: Direct Volume Control ------------------------------------------------------ //
+
+        val volumeHeader = Preference(type = PreferenceType.SUB_HEADER, title = R.string.volume)
+
+        val dvcToggle = Preference(
+                title = R.string.direct_volume_control,
+                summary = R.string.direct_volume_control_summary,
+                icon = R.drawable.ic_volume_up,
+                type = PreferenceType.SWITCH,
+                onPreferenceAction = { view, _ ->
+                    PlaybackPreferences.setDvcEnabled((view as FelicitySwitch).isChecked)
+                },
+                valueProvider = Supplier {
+                    PlaybackPreferences.isDvcEnabled()
+                }
+        )
+
+        val dvcBluetoothToggle = Preference(
+                title = R.string.dvc_bluetooth,
+                summary = R.string.dvc_bluetooth_summary,
+                icon = R.drawable.ic_headset,
+                type = PreferenceType.SWITCH,
+                onPreferenceAction = { view, _ ->
+                    PlaybackPreferences.setDvcBluetooth((view as FelicitySwitch).isChecked)
+                },
+                valueProvider = Supplier {
+                    PlaybackPreferences.isDvcBluetoothEnabled()
+                }
+        )
+
+        // ---- Dolby Atmos & spatial audio ---------------------------------------------------- //
+
+        val dolbyHeader = Preference(type = PreferenceType.SUB_HEADER, title = R.string.dolby_atmos_and_spatial_audio)
+
+        val dolbyEffects = SystemAudioEffectsManager.findDolbyEffects()
+
+        /**
+         * Opens the phone's own Dolby Atmos (or system sound effects) screen bound to Felicity's
+         * audio session. The summary says whether the firmware ships a Dolby effect at all.
+         */
+        val dolbyAtmos = Preference(
+                title = R.string.dolby_atmos,
+                summary = if (dolbyEffects.isNotEmpty()) {
+                    getString(R.string.dolby_atmos_found,
+                              dolbyEffects.joinToString { effect -> effect.name.ifBlank { effect.implementor } })
+                } else {
+                    getString(R.string.dolby_atmos_not_found)
+                },
+                icon = R.drawable.ic_surround_sound,
+                type = PreferenceType.NORMAL,
+                onPreferenceAction = { _, _ ->
+                    val result = SystemAudioEffectsManager.openSystemEffectsPanel(requireActivity())
+                    if (result == SystemAudioEffectsManager.PanelResult.NONE) {
+                        Toast.makeText(requireContext(), R.string.dolby_panel_failed, Toast.LENGTH_SHORT).show()
+                    }
+                }
+        )
+
+        val spatialStatus = SystemAudioEffectsManager.getSpatializerStatus(requireContext())
+        val spatialStatusText = buildString {
+            append(when {
+                       !spatialStatus.supported -> getString(R.string.spatial_status_unsupported)
+                       !spatialStatus.enabled -> getString(R.string.spatial_status_off_in_system)
+                       !spatialStatus.available -> getString(R.string.spatial_status_unavailable)
+                       else -> getString(R.string.spatial_status_ready)
+                   })
+            if (spatialStatus.headTrackerAvailable) {
+                append(' ')
+                append(getString(R.string.spatial_status_head_tracking))
+            }
+        }
+
+        val spatialAudioToggle = Preference(
+                title = R.string.spatial_audio_system,
+                summary = getString(R.string.spatial_audio_system_summary) + "\n" + spatialStatusText,
+                icon = R.drawable.ic_waves,
+                type = PreferenceType.SWITCH,
+                onPreferenceAction = { view, _ ->
+                    AudioPreferences.setSpatialAudio((view as FelicitySwitch).isChecked)
+                },
+                valueProvider = Supplier {
+                    AudioPreferences.isSpatialAudioEnabled()
+                }
+        )
+
+        val systemEffectsSessionToggle = Preference(
+                title = R.string.system_effects_session,
+                summary = R.string.system_effects_session_summary,
+                icon = R.drawable.ic_equalizer,
+                type = PreferenceType.SWITCH,
+                onPreferenceAction = { view, _ ->
+                    AudioPreferences.setSystemEffectsSession((view as FelicitySwitch).isChecked)
+                },
+                valueProvider = Supplier {
+                    AudioPreferences.isSystemEffectsSessionEnabled()
+                }
+        )
+
+        val dolbyDecoders = SystemAudioEffectsManager.findDolbyDecoders()
+        val dolbyDecodersInfo = Preference(
+                title = R.string.dolby_decoders,
+                summary = if (dolbyDecoders.isNotEmpty()) {
+                    getString(R.string.dolby_decoders_found, dolbyDecoders.joinToString { it.format })
+                } else {
+                    getString(R.string.dolby_decoders_none)
+                },
+                icon = R.drawable.ic_info,
+                type = PreferenceType.INFO
+        )
+
         val playbackHeader = Preference(type = PreferenceType.SUB_HEADER, title = R.string.playback)
 
         val stereoDownmixing = Preference(
@@ -1271,6 +1685,80 @@ abstract class BasePreferenceFragment : MediaFragment() {
                 },
                 valueProvider = Supplier {
                     AudioPreferences.isSkipSilenceEnabled()
+                }
+        )
+
+        // ---- Audio focus: what happens when a call, a notification or another app needs sound -- //
+
+        val audioFocusHeader = Preference(type = PreferenceType.SUB_HEADER, title = R.string.audio_focus)
+
+        val pauseOnDuckToggle = Preference(
+                title = R.string.audio_focus_pause_on_duck,
+                summary = R.string.audio_focus_pause_on_duck_summary,
+                icon = R.drawable.ic_pause,
+                type = PreferenceType.SWITCH,
+                onPreferenceAction = { view, _ ->
+                    PlaybackPreferences.setPauseOnDuck((view as FelicitySwitch).isChecked)
+                },
+                valueProvider = Supplier {
+                    PlaybackPreferences.isPauseOnDuckEnabled()
+                }
+        )
+
+        val duckLevelKnob = knobRow(
+                title = R.string.audio_focus_duck_level,
+                summary = R.string.audio_focus_duck_level_summary,
+                icon = R.drawable.ic_volume
+        ) {
+            KnobState(
+                    value = PlaybackPreferences.getDuckLevel().toFloat(),
+                    min = PlaybackPreferences.MIN_DUCK_LEVEL.toFloat(),
+                    max = PlaybackPreferences.MAX_DUCK_LEVEL.toFloat(),
+                    default = PlaybackPreferences.MIN_DUCK_LEVEL.toFloat(),
+                    step = 1f,
+                    startLabel = "${PlaybackPreferences.MIN_DUCK_LEVEL}%",
+                    endLabel = "${PlaybackPreferences.MAX_DUCK_LEVEL}%",
+                    label = { "${it.roundToInt()}%" },
+                    onChange = { PlaybackPreferences.setDuckLevel(it.roundToInt()) }
+            )
+        }
+
+        val resumeAfterCallToggle = Preference(
+                title = R.string.audio_focus_resume_after_call,
+                summary = R.string.audio_focus_resume_after_call_summary,
+                icon = -1,
+                type = PreferenceType.SWITCH,
+                onPreferenceAction = { view, _ ->
+                    PlaybackPreferences.setResumeAfterCall((view as FelicitySwitch).isChecked)
+                },
+                valueProvider = Supplier {
+                    PlaybackPreferences.isResumeAfterCallEnabled()
+                }
+        )
+
+        val resumeAfterInterruptionToggle = Preference(
+                title = R.string.audio_focus_resume_after_interruption,
+                summary = R.string.audio_focus_resume_after_interruption_summary,
+                icon = -1,
+                type = PreferenceType.SWITCH,
+                onPreferenceAction = { view, _ ->
+                    PlaybackPreferences.setResumeAfterTransientLoss((view as FelicitySwitch).isChecked)
+                },
+                valueProvider = Supplier {
+                    PlaybackPreferences.isResumeAfterTransientLossEnabled()
+                }
+        )
+
+        val ignoreAudioFocusToggle = Preference(
+                title = R.string.audio_focus_ignore,
+                summary = R.string.audio_focus_ignore_summary,
+                icon = -1,
+                type = PreferenceType.SWITCH,
+                onPreferenceAction = { view, _ ->
+                    PlaybackPreferences.setIgnoreAudioFocus((view as FelicitySwitch).isChecked)
+                },
+                valueProvider = Supplier {
+                    PlaybackPreferences.isIgnoreAudioFocusEnabled()
                 }
         )
 
@@ -1342,10 +1830,17 @@ abstract class BasePreferenceFragment : MediaFragment() {
         preferences.add(fallbackToSWToggle)
         preferences.add(outputHeader)
         preferences.add(sinkPopup)
-        if (BuildConfig.DEBUG) {
-            preferences.add(usbDacControl)
-        }
+        preferences.add(usbDacControl)
         preferences.add(hiresToggle)
+        preferences.add(outputSampleRatePopup)
+        preferences.add(volumeHeader)
+        preferences.add(dvcToggle)
+        preferences.add(dvcBluetoothToggle)
+        preferences.add(dolbyHeader)
+        preferences.add(dolbyAtmos)
+        preferences.add(spatialAudioToggle)
+        preferences.add(systemEffectsSessionToggle)
+        preferences.add(dolbyDecodersInfo)
         preferences.add(audioQualityHeader)
         preferences.add(resamplerQualityPopup)
         preferences.add(resamplerCutoffPopup)
@@ -1354,9 +1849,13 @@ abstract class BasePreferenceFragment : MediaFragment() {
         preferences.add(crossfeedToggle)
         preferences.add(monoToggle)
         preferences.add(perOutputProfilesToggle)
+        preferences.add(toneHeader)
+        preferences.add(bassFrequencyPopup)
+        preferences.add(trebleFrequencyPopup)
         preferences.add(crossfadeHeader)
         preferences.add(crossfadeToggle)
         preferences.add(crossfadeDurationSlider)
+        preferences.add(crossfadeModePopup)
         preferences.add(crossfadeManualSkipToggle)
         preferences.add(visualizerHeader)
         preferences.add(fftResolutionPopup)
@@ -1364,9 +1863,18 @@ abstract class BasePreferenceFragment : MediaFragment() {
         preferences.add(stereoDownmixing)
         preferences.add(gaplessToggle)
         preferences.add(skipSilenceToggle)
+        preferences.add(audioFocusHeader)
+        preferences.add(pauseOnDuckToggle)
+        preferences.add(duckLevelKnob)
+        preferences.add(resumeAfterCallToggle)
+        preferences.add(resumeAfterInterruptionToggle)
+        preferences.add(ignoreAudioFocusToggle)
         preferences.add(replayGainHeader)
         preferences.add(autoReplayGainToggle)
         preferences.add(replayGainMode)
+        preferences.add(replayGainPreampPopup)
+        preferences.add(replayGainUntaggedPopup)
+        preferences.add(replayGainClippingToggle)
 
         return preferences
     }

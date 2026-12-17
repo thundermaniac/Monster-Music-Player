@@ -195,6 +195,17 @@ class NativeDspAudioProcessor(
     @Volatile
     private var ditherEnabled: Boolean = false
 
+    /** Dither flavour sent to the native engine (see [DspProcessor.setDitherType]); 2 = triangular. */
+    @Volatile
+    private var ditherType: Int = 2
+
+    /** Bass and treble shelf corner frequencies in Hz (see [setToneFrequencies]). */
+    @Volatile
+    private var bassShelfHz: Float = 250f
+
+    @Volatile
+    private var trebleShelfHz: Float = 4000f
+
     /** Sound effects (see [setBassEnhance], [setLoudness], [setClarity], [setSpatial], [setLeveler]). */
     @Volatile
     private var bassEnhanceEnabled: Boolean = false
@@ -824,6 +835,23 @@ class NativeDspAudioProcessor(
         ditherEnabled = enabled
     }
 
+    /**
+     * Picks the dither flavour; 0 turns dither off. Noise-shaped types only shape at 44.1/48 kHz
+     * and fall back to plain triangular dither at higher rates.
+     */
+    fun setDitherType(type: Int) {
+        ditherType = type
+        ditherEnabled = type != 0
+        dspProcessor?.setDitherType(type)
+    }
+
+    /** Moves the bass and treble tone-control corner frequencies, keeping their gains. */
+    fun setToneFrequencies(bassHz: Float, trebleHz: Float) {
+        bassShelfHz = bassHz
+        trebleShelfHz = trebleHz
+        dspProcessor?.setToneFrequencies(bassHz, trebleHz)
+    }
+
     /** Sends [bits] to the native engine only when it differs from the last value sent. */
     private fun applyDitherBits(dsp: DspProcessor, bits: Int) {
         if (appliedDitherBits != bits) {
@@ -842,6 +870,7 @@ class NativeDspAudioProcessor(
     /** Pushes all stored parameter fields to the native [DspProcessor] after (re)creation. */
     private fun pushAllParameters() {
         val dsp = dspProcessor ?: return
+        dsp.setToneFrequencies(bassShelfHz, trebleShelfHz)
         // Re-apply the appropriate EQ state: if PEQ bands are loaded, push them; otherwise
         // push the standard 10-band graphic EQ so the two modes don't step on each other.
         if (peqGains.isNotEmpty()) {
@@ -863,6 +892,7 @@ class NativeDspAudioProcessor(
         dsp.setClarity(clarityEnabled, clarityAmount)
         dsp.setSpatial(spatialEnabled, spatialAmount, spatialRoomSize)
         dsp.setLeveler(levelerEnabled, levelerAmount, levelerTargetDb)
+        dsp.setDitherType(ditherType)
         appliedDitherBits = -1
         // Re-apply the output latency so the pre-delay ring buffer is seeded at the correct
         // sample count for the new audio format. Must be last so it uses the final sample rate.

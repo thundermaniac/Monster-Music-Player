@@ -11,15 +11,15 @@ import android.util.Log
 import app.simple.felicity.preferences.PlaybackPreferences
 
 /**
- * Manual audio focus handling, used instead of Media3's built-in handling when the user picked
- * focus options Media3 cannot express (see [PlaybackPreferences.needsManualAudioFocus]):
- * pausing instead of ducking, a custom duck level, choosing whether to resume after a call or
- * after another app's transient focus, or ignoring focus losses altogether.
+ * The engine's single audio focus owner. Both crossfade player slots are built with
+ * `handleAudioFocus = false`, so focus is requested once when playback starts and kept across
+ * track changes and crossfades, no matter which slot is playing.
  *
- * While manual mode is on, both crossfade player slots are built with `handleAudioFocus = false`,
- * so this class is the single focus owner no matter which slot is playing. Ducking is applied as
- * a smoothed post-mix gain through [PlaybackVolumeManager.setDuck], so it covers both slots
- * during a crossfade.
+ * It also implements the focus options Media3 cannot express: pausing instead of ducking, a
+ * custom duck level, choosing whether to resume after a call or after another app's transient
+ * focus, or ignoring focus losses altogether. Ducking is applied as a smoothed post-mix gain
+ * through [PlaybackVolumeManager.setDuck], so it covers both slots during a crossfade and every
+ * output route, including the USB DAC that Android's own ducking cannot reach.
  *
  * Main thread only.
  */
@@ -51,7 +51,7 @@ class AudioFocusController(context: Context, private val callbacks: Callbacks) {
         .setOnAudioFocusChangeListener({ onFocusChange(it) }, handler)
         .build()
 
-    /** Whether manual handling is in effect. Off = Media3 handles focus and this class is idle. */
+    /** Whether this class handles focus. The service switches it on at start-up. */
     var isEnabled = false
         private set
 
@@ -122,6 +122,9 @@ class AudioFocusController(context: Context, private val callbacks: Callbacks) {
 
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
                 if (ignore) return
+                // Still in the focus stack, but not allowed to play: pressing play during the
+                // interruption must ask again, and a call refuses that request.
+                hasFocus = false
                 if (callbacks.isPlaybackRequested()) {
                     val resume = if (isInCall()) {
                         PlaybackPreferences.isResumeAfterCallEnabled()

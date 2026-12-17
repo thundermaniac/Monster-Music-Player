@@ -3,6 +3,7 @@ package app.simple.felicity.engine.audio
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Process
+import android.os.SystemClock
 import android.util.Log
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -12,6 +13,7 @@ import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.util.UnstableApi
 import app.simple.felicity.engine.audio.SharedAudioMixer.Companion.BLOCK_FRAMES
 import app.simple.felicity.engine.audio.SharedAudioMixer.Companion.CLIP_KNEE
+import app.simple.felicity.engine.managers.PlaybackVolumeManager
 import app.simple.felicity.preferences.AudioPreferences
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -35,11 +37,13 @@ import kotlin.math.tanh
  * (play, pause, parameters) to this thread. Calling a `DefaultAudioSink` from two threads at once
  * is what used to null out its `AudioOutput` in the middle of a write.
  *
- * Output format: when the hardware is idle (first track, after a seek, after a stop) it adopts
- * the sample rate and channel count of the track that is about to play. While audio is flowing it
- * is never reconfigured, because reconfiguring a native stream cuts what is still buffered; a
- * following track with a different format (e.g. 44.1 kHz mp3 into 96 kHz flac) is converted
- * on the fly instead. The sample encoding is fixed by the hi-res preference: float when enabled,
+ * Output format: with a fixed output rate the hardware always runs at that rate and every track
+ * is resampled to it. Under Follow Track the hardware opens at the rate [followRateResolver]
+ * picks for the track that is about to play, and it keeps following later tracks: when the
+ * leading source (the only one playing, or the incoming side of a crossfade) reaches audio at
+ * another rate, the mixer stops feeding, lets the hardware play out what it already holds so
+ * nothing is cut, and reopens it at the new rate. During a crossfade the outgoing track is the
+ * one resampled. The sample encoding is fixed by the hi-res preference: float when enabled,
  * 16-bit otherwise.
  */
 @UnstableApi
@@ -61,6 +65,19 @@ class SharedAudioMixer(
 
     @Volatile
     var targetSampleRate: Int = 0
+        private set
+
+    /**
+     * Picks the hardware rate for a track of the given rate while [targetSampleRate] is Follow
+     * Track (0). Called on the mixer thread; answers are cached per track rate until
+     * [invalidateFollowRate]. Without a resolver the hardware takes the track's own rate.
+     */
+    @Volatile
+    var followRateResolver: ((Int) -> Int)? = null
+
+    /** The rate the hardware was last opened at, or 0 before the first track. */
+    @Volatile
+    var currentOutputRate: Int = 0
         private set
 
     private val running = AtomicBoolean(false)
@@ -87,6 +104,16 @@ class SharedAudioMixer(
     private var pendingPtsUs = 0L
     private var timelineFrames = 0L
     private var failures = 0
+
+    // Follow Track rate switch: while switchRate > 0 the hardware is playing out what it holds
+    // and nothing new is mixed; once it is empty (or the deadline passes) it reopens at switchRate.
+    private var switchRate = 0
+    private var switchChannels = 0
+    private var switchDeadlineMs = 0L
+
+    // Last Follow Track answer, so the resolver is not asked on every cycle.
+    private var followCacheIn = 0
+    private var followCacheOut = 0
 
     private enum class FadeCurve { EQUAL_POWER_IN, EQUAL_POWER_OUT, LINEAR }
 
@@ -276,6 +303,18 @@ class SharedAudioMixer(
         schedule(0)
     }
 
+    /**
+     * Forgets the cached Follow Track answers, for when the output device changed. If the new
+     * device wants another rate for the playing track, the next cycle switches to it.
+     */
+    fun invalidateFollowRate() {
+        post {
+            followCacheIn = 0
+            followCacheOut = 0
+            schedule(0)
+        }
+    }
+
     fun setTargetSampleRate(rate: Int) {
         post {
             if (targetSampleRate != rate) {
@@ -290,7 +329,7 @@ class SharedAudioMixer(
 
                         if (primary != null) {
                             val format = primary.sink.peekFormat()
-                            if (format >= 0 && cfgRate != (format shr 8).toInt()) {
+                            if (format >= 0 && cfgRate != followRate((format shr 8).toInt())) {
                                 hardwareFlush()
                             }
                         } else {
@@ -382,6 +421,19 @@ class SharedAudioMixer(
             }
         }
 
+        if (switchRate > 0) {
+            val drained = try {
+                hardwareSink.isEnded()
+            } catch (e: Exception) {
+                true
+            }
+            if (!drained && SystemClock.uptimeMillis() < switchDeadlineMs) return SWITCH_POLL_MS
+            val rate = switchRate
+            val channels = switchChannels
+            hardwareFlush()
+            if (!configureHardware(rate, channels)) return STARVED_MS
+        }
+
         if (sources.none { it.sink.isActive }) return IDLE_MS
 
         if (!hwConfigured) {
@@ -392,15 +444,28 @@ class SharedAudioMixer(
             val format = primary.sink.peekFormat()
             val formatRate = (format shr 8).toInt()
             val formatChannels = (format and 0xFF).toInt()
-            val desiredRate = if (targetSampleRate > 0) targetSampleRate else formatRate
-            if (format < 0 || !configureHardware(desiredRate, formatChannels)) {
+            if (format < 0 || !configureHardware(desiredRate(formatRate), formatChannels)) {
                 return STARVED_MS
+            }
+        }
+
+        // Follow Track: the leading source decides the hardware rate. Once everything it had at
+        // the old rate has been mixed, a new rate at the head of its queue reopens the hardware.
+        val lead = if (targetSampleRate <= 0) leadSource() else null
+        if (lead != null && lead.readyFrames == 0) {
+            val format = lead.sink.peekFormat()
+            if (format >= 0) {
+                val want = followRate((format shr 8).toInt())
+                if (want > 0 && want != cfgRate) {
+                    beginRateSwitch(want, (format and 0xFF).toInt())
+                    return SWITCH_POLL_MS
+                }
             }
         }
 
         for (i in sources.indices) {
             val s = sources[i]
-            if (s.sink.isActive) fill(s)
+            if (s.sink.isActive) fill(s, followGate = s === lead)
         }
 
         armEnvelopes()
@@ -434,6 +499,7 @@ class SharedAudioMixer(
 
     private fun hardwareFlush() {
         pending = false
+        switchRate = 0
         failures = 0
         timelineFrames = 0L
         hwConfigured = false
@@ -466,6 +532,7 @@ class SharedAudioMixer(
 
         outRate = rate
         outChannels = channels
+        currentOutputRate = rate
         if (mixBuf.size < BLOCK_FRAMES * channels) mixBuf = FloatArray(BLOCK_FRAMES * channels)
         val bytes = BLOCK_FRAMES * channels * if (floatOutput) 4 else 2
         if (outBuf.capacity() < bytes) outBuf = ByteBuffer.allocateDirect(bytes).order(ByteOrder.LITTLE_ENDIAN)
@@ -473,15 +540,70 @@ class SharedAudioMixer(
         return true
     }
 
-    private fun fill(s: Source) {
+    /**
+     * The source whose rate the hardware follows under Follow Track: the incoming side of a
+     * running crossfade, otherwise the only source that is playing. Null when that is unclear.
+     */
+    private fun leadSource(): Source? {
+        var only: Source? = null
+        var playing = 0
+        for (i in sources.indices) {
+            val s = sources[i]
+            if (!s.sink.isActive) continue
+            if (s.envelope.active && !s.envelope.muteOnComplete) return s
+            only = s
+            playing++
+        }
+        return if (playing == 1) only else null
+    }
+
+    private fun desiredRate(trackRate: Int): Int =
+        if (targetSampleRate > 0) targetSampleRate else followRate(trackRate)
+
+    /** The Follow Track hardware rate for [trackRate], cached until [invalidateFollowRate]. */
+    private fun followRate(trackRate: Int): Int {
+        if (trackRate <= 0) return trackRate
+        if (trackRate != followCacheIn) {
+            val resolved = try {
+                followRateResolver?.invoke(trackRate) ?: trackRate
+            } catch (e: Exception) {
+                Log.w(TAG, "Follow Track rate lookup failed for ${trackRate}Hz", e)
+                trackRate
+            }
+            followCacheIn = trackRate
+            followCacheOut = if (resolved > 0) resolved else trackRate
+        }
+        return followCacheOut
+    }
+
+    /**
+     * Starts a Follow Track rate switch. The hardware is told no more audio is coming and plays
+     * out what it holds; [cycle] reopens it at [rate] once it is empty. Nothing is mixed in the
+     * meantime, so no audio is lost, only a short silence while the output reopens.
+     */
+    private fun beginRateSwitch(rate: Int, channels: Int) {
+        Log.i(TAG, "Follow Track: output ${cfgRate}Hz -> ${rate}Hz once the hardware has played out")
+        switchRate = rate
+        switchChannels = channels
+        switchDeadlineMs = SystemClock.uptimeMillis() + SWITCH_DRAIN_TIMEOUT_MS
+        guarded("playToEndOfStream") { hardwareSink.playToEndOfStream() }
+    }
+
+    private fun fill(s: Source, followGate: Boolean) {
         var reads = 0
         while (s.readyFrames < BLOCK_FRAMES && reads++ < MAX_READS_PER_CYCLE) {
+            if (followGate) {
+                // Audio at a rate the hardware is not open at waits until cycle() has reopened
+                // the hardware for it, instead of being resampled to the old track's rate.
+                val format = s.sink.peekFormat()
+                if (format >= 0 && followRate((format shr 8).toInt()) != outRate) return
+            }
             val frames = s.sink.read(s.block, READ_FRAMES)
             if (frames <= 0) return
             if (s.block.generation != s.seenGeneration) {
                 // A flush landed between the cycle start and this read.
                 syncFlush(s, s.block.generation)
-                if (!hwConfigured && !configureHardware(s.block.sampleRate, s.block.channels)) return
+                if (!hwConfigured && !configureHardware(desiredRate(s.block.sampleRate), s.block.channels)) return
             }
             s.append(outRate, outChannels, s.sink.softwareVolume * s.sink.replayGainLinear)
         }
@@ -552,6 +674,11 @@ class SharedAudioMixer(
 
     private fun writeOutput(frames: Int, channels: Int) {
         val samples = frames * channels
+        // Direct Volume Control, focus ducking and play/pause fades. Applied here, on the mix,
+        // because every output (AudioTrack, AAudio, Oboe, USB DAC) is fed from this buffer, so
+        // the volume can never be skipped while DVC holds the system volume at maximum.
+        // A no-op at unity gain.
+        PlaybackVolumeManager.processor.processInPlace(mixBuf, samples, channels, outRate)
         outBuf.clear()
         if (floatOutput) {
             for (i in 0 until samples) outBuf.putFloat(i * 4, mixBuf[i])
@@ -802,6 +929,10 @@ class SharedAudioMixer(
         private const val STARVED_MS = 4L
         private const val BUSY_RETRY_MS = 3L
         private const val ERROR_RETRY_MS = 100L
+        private const val SWITCH_POLL_MS = 5L
+
+        // Upper bound on waiting for the hardware to play out before a Follow Track reopen.
+        private const val SWITCH_DRAIN_TIMEOUT_MS = 600L
         private const val CLIP_KNEE = 0.85f
         private const val CLIP_HEADROOM = 1f - CLIP_KNEE
     }

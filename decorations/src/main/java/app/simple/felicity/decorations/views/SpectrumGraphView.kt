@@ -152,7 +152,7 @@ class SpectrumGraphView @JvmOverloads constructor(
             if (hz >= nyquist) continue
             val x = xForHz(hz, left, chartWidth)
             canvas.drawLine(x, top, x, bottom, gridPaint)
-            if (hz in LABELED_FREQUENCIES) {
+            if (LABELED_FREQUENCIES.any { it == hz }) {
                 canvas.drawText(formatHz(hz), x, bottom + labelHeight - 2f * density, textPaint)
             }
         }

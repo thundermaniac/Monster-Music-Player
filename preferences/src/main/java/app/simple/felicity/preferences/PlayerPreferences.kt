@@ -34,6 +34,63 @@ object PlayerPreferences {
 
     private const val FINISH_LAST_SONG = "finish_last_song"
 
+    /** SharedPreferences key for what fills the player screen behind the album art. */
+    const val PLAYER_BACKGROUND = "player_background_style"
+
+    const val PLAYER_BACKGROUND_BLUR = 0
+    const val PLAYER_BACKGROUND_GRADIENT = 1
+    const val PLAYER_BACKGROUND_RADIAL = 2
+    const val PLAYER_BACKGROUND_PLAIN = 3
+
+    /** SharedPreferences key for how soft the blurred album-art background is. */
+    const val PLAYER_BLUR_STRENGTH = "player_blur_strength"
+
+    const val BLUR_STRENGTH_LIGHT = 0
+    const val BLUR_STRENGTH_MEDIUM = 1
+    const val BLUR_STRENGTH_STRONG = 2
+
+    /** SharedPreferences key for the animation used when swiping between album covers. */
+    const val ALBUM_ART_TRANSITION = "album_art_transition"
+
+    const val TRANSITION_SLIDE = 0
+    const val TRANSITION_FADE = 1
+    const val TRANSITION_CUBE = 2
+    const val TRANSITION_DEPTH = 3
+    const val TRANSITION_FLIP = 4
+
+    fun getPlayerBackground(): Int {
+        return SharedPreferences.getSharedPreferences().getInt(PLAYER_BACKGROUND, PLAYER_BACKGROUND_BLUR)
+    }
+
+    fun setPlayerBackground(value: Int) {
+        SharedPreferences.getSharedPreferences().edit { putInt(PLAYER_BACKGROUND, value) }
+    }
+
+    fun getBlurStrength(): Int {
+        return SharedPreferences.getSharedPreferences().getInt(PLAYER_BLUR_STRENGTH, BLUR_STRENGTH_STRONG)
+    }
+
+    fun setBlurStrength(value: Int) {
+        SharedPreferences.getSharedPreferences().edit { putInt(PLAYER_BLUR_STRENGTH, value) }
+    }
+
+    /** Stack-blur radius for the current [getBlurStrength]; strong matches the original look. */
+    fun getBlurRadius(): Int {
+        return when (getBlurStrength()) {
+            BLUR_STRENGTH_LIGHT -> 14
+            BLUR_STRENGTH_MEDIUM -> 32
+            else -> 64
+        }
+    }
+
+    fun getAlbumArtTransition(): Int {
+        return SharedPreferences.getSharedPreferences().getInt(ALBUM_ART_TRANSITION, TRANSITION_SLIDE)
+    }
+
+    fun setAlbumArtTransition(value: Int) {
+        SharedPreferences.getSharedPreferences().edit { putInt(ALBUM_ART_TRANSITION, value) }
+    }
+
     fun setFinishLastSong(value: Boolean) {
         SharedPreferences.getSharedPreferences().edit { putBoolean(FINISH_LAST_SONG, value) }
     }

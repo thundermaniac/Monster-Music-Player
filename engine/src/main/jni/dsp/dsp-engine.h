@@ -106,6 +106,20 @@ static constexpr float kDspBassShelfHz = 250.0f;
 /** Shelf frequency for the treble high-shelf filter in Hz. */
 static constexpr float kDspTrebleShelfHz = 4000.0f;
 
+/** Noise-shaping limits: longest error-feedback filter and most channels with their own history. */
+static constexpr int kDspNsMaxTaps = 9;
+static constexpr int kDspNsMaxChannels = 8;
+
+/** Dither flavours understood by nativeDspSetDitherType. */
+static constexpr int kDitherTypeOff = 0;
+static constexpr int kDitherTypeRectangular = 1;
+static constexpr int kDitherTypeTriangular = 2;
+static constexpr int kDitherTypeTriangularHp = 3;
+static constexpr int kDitherTypeShapedLipshitz = 4;
+static constexpr int kDitherTypeShapedFWeighted = 5;
+static constexpr int kDitherTypeShapedModifiedE = 6;
+static constexpr int kDitherTypeShapedImprovedE = 7;
+
 /**
  * ISO 10-band graphic EQ center frequencies in Hz (1-octave spacing,
  * 31 Hz through 16 kHz).
@@ -436,6 +450,29 @@ struct DspContext {
 
     /** xorshift32 random state for the dither noise generator. Never zero. */
     unsigned int ditherSeed;
+
+    /**
+     * Dither flavour, one of the kDitherType* values: plain noise (rectangular, triangular,
+     * high-pass triangular) or error-feedback noise shaping that moves the noise floor away
+     * from the frequencies the ear is most sensitive to.
+     */
+    int ditherType;
+
+    /** Per-channel quantization error history for the noise-shaping filters (newest first). */
+    double nsErr[kDspNsMaxChannels][kDspNsMaxTaps];
+
+    /** Previous uniform noise value per channel, for high-pass triangular dither. */
+    float hpDitherPrev[kDspNsMaxChannels];
+
+    /** Bass low-shelf corner frequency in Hz (user adjustable, default [kDspBassShelfHz]). */
+    float bassShelfHz;
+
+    /** Treble high-shelf corner frequency in Hz (user adjustable, default [kDspTrebleShelfHz]). */
+    float trebleShelfHz;
+
+    /** Last bass/treble shelf gains in dB, kept so a corner change can rebuild the shelves. */
+    float bassShelfDb;
+    float trebleShelfDb;
 
     /**
      * Signal meters for the Audio Info screen, held as maximums since the last read

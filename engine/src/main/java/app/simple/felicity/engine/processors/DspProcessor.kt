@@ -333,6 +333,21 @@ class DspProcessor(
     }
 
     /**
+     * Picks the dither flavour: 0 off, 1 rectangular, 2 triangular, 3 high-pass triangular,
+     * 4-7 noise-shaped (Lipshitz, F-weighted, modified E-weighted, improved E-weighted).
+     */
+    fun setDitherType(type: Int) {
+        if (nativeHandle == 0L) return
+        nativeDspSetDitherType(nativeHandle, type)
+    }
+
+    /** Moves the bass and treble shelf corner frequencies (Hz), keeping their gains. */
+    fun setToneFrequencies(bassHz: Float, trebleHz: Float) {
+        if (nativeHandle == 0L) return
+        nativeDspSetToneFrequencies(nativeHandle, bassHz, trebleHz)
+    }
+
+    /**
      * Bass Enhance: psychoacoustic bass harmonics plus a gentle low shelf.
      *
      * @param amount   Strength in [0, 1].
@@ -550,6 +565,10 @@ class DspProcessor(
     private external fun nativeDspSetLimiter(handle: Long, enabled: Boolean, ceilingDb: Float)
 
     private external fun nativeDspSetDither(handle: Long, bits: Int)
+
+    private external fun nativeDspSetDitherType(handle: Long, type: Int)
+
+    private external fun nativeDspSetToneFrequencies(handle: Long, bassHz: Float, trebleHz: Float)
 
     private external fun nativeDspSetCrossfeed(handle: Long, enabled: Boolean, level: Float)
 

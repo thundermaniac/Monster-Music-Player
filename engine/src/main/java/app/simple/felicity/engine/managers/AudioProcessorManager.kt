@@ -219,8 +219,17 @@ class AudioProcessorManager {
         nativeDspProcessor.setLimiter(AudioPreferences.isOutputLimiterEnabled())
         // Night mode runs after the native DSP and re-quantizes the audio, which would throw
         // the dither away, so dither only runs while night mode is off.
-        nativeDspProcessor.setDitherEnabled(
-                AudioPreferences.isDitherEnabled() && !EqualizerPreferences.isNightModeEnabled()
+        nativeDspProcessor.setDitherType(
+                if (EqualizerPreferences.isNightModeEnabled()) AudioPreferences.DITHER_TYPE_OFF
+                else AudioPreferences.getDitherType()
+        )
+    }
+
+    /** Applies the saved bass and treble tone-control corner frequencies. */
+    fun applyToneFrequencies() {
+        nativeDspProcessor.setToneFrequencies(
+                EqualizerPreferences.getBassFrequency(),
+                EqualizerPreferences.getTrebleFrequency()
         )
     }
 
@@ -280,6 +289,7 @@ class AudioProcessorManager {
      * saved settings are honored from the very first decoded frame.
      */
     fun applyEqualizerState() {
+        applyToneFrequencies()
         if (EqualizerPreferences.isParametricEqMode()) {
             applyPeqStateFromPreferences()
             nativeDspProcessor.setBassDb(EqualizerPreferences.getBassDb())

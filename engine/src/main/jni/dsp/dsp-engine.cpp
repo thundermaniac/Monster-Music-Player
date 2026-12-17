@@ -1057,6 +1057,128 @@ static void applyDither(float *__restrict buf, int numSamples, DspContext *ctx) 
     ctx->ditherSeed = seed;
 }
 
+/**
+ * Noise-shaping filter sets (error-feedback coefficients, newest error first) from the
+ * published psychoacoustic noise-shaping literature (Lipshitz et al. 1991; Wannamaker 1992).
+ * The resulting noise transfer function is 1 - sum(c[k] * z^-(k+1)): it is minimum phase, so
+ * the total noise power stays the same while the noise moves out of the 2-5 kHz region where
+ * hearing is most sensitive and up towards the top of the band. Designed for 44.1/48 kHz.
+ */
+static const double kNsLipshitz[] = {2.033, -2.165, 1.959, -1.590, 0.6149};
+static const double kNsFWeighted[] = {2.412, -3.370, 3.937, -4.174, 3.353, -2.205, 1.281, -0.569, 0.0847};
+static const double kNsModifiedE[] = {1.662, -1.263, 0.4827, -0.2913, 0.1268, -0.1124, 0.03252, -0.01265, -0.03524};
+static const double kNsImprovedE[] = {2.847, -4.685, 6.214, -7.184, 6.639, -5.032, 3.263, -1.632, 0.4191};
+
+/** Integer full-scale value the Kotlin writer multiplies by for [bits] (see PcmUtils.writeFloat). */
+static inline double ditherFullScale(int bits) {
+    return bits == 24 ? 8388607.0 : 32767.0;
+}
+
+/** Rectangular (uniform) dither of +/-0.5 LSB: the lightest noise, but it can leave noise modulation. */
+static void applyDitherRectangular(float *__restrict buf, int numSamples, DspContext *ctx) {
+    const float scale = static_cast<float>(1.0 / ditherFullScale(ctx->ditherBits)) / 4294967296.f;
+    unsigned int seed = ctx->ditherSeed;
+    for (int i = 0; i < numSamples; ++i) {
+        buf[i] += (static_cast<float>(nextRandom(seed)) - 2147483648.f) * scale;
+    }
+    ctx->ditherSeed = seed;
+}
+
+/**
+ * High-pass triangular dither: the difference of successive uniform values. Same triangular
+ * statistics as TPDF, but the noise rises with frequency, so it is less audible.
+ */
+static void applyDitherTriangularHp(float *__restrict buf, int numFrames, int ch, DspContext *ctx) {
+    const float scale = static_cast<float>(1.0 / ditherFullScale(ctx->ditherBits)) / 4294967296.f;
+    unsigned int seed = ctx->ditherSeed;
+    for (int f = 0; f < numFrames; ++f) {
+        for (int c = 0; c < ch; ++c) {
+            const float r = (static_cast<float>(nextRandom(seed)) - 2147483648.f) * scale;
+            buf[f * ch + c] += r - ctx->hpDitherPrev[c];
+            ctx->hpDitherPrev[c] = r;
+        }
+    }
+    ctx->ditherSeed = seed;
+}
+
+/**
+ * TPDF dither plus error-feedback noise shaping. Each sample is quantized here onto exactly
+ * the integer grid the Kotlin writer uses, so the error fed back is the true output error and
+ * the writer's own rounding leaves the value untouched. Done in double precision because the
+ * 24-bit grid is finer than float resolution near full scale.
+ */
+static void applyDitherShaped(float *__restrict buf, int numFrames, int ch, DspContext *ctx,
+                              const double *coefs, int taps) {
+    const double full = ditherFullScale(ctx->ditherBits);
+    const double inv = 1.0 / full;
+    const double rnd = 1.0 / 4294967296.0;
+    unsigned int seed = ctx->ditherSeed;
+    for (int f = 0; f < numFrames; ++f) {
+        for (int c = 0; c < ch; ++c) {
+            double *hist = ctx->nsErr[c];
+            double fb = 0.0;
+            for (int k = 0; k < taps; ++k) fb += coefs[k] * hist[k];
+            const double v = static_cast<double>(buf[f * ch + c]) * full - fb;
+            const double d = (static_cast<double>(nextRandom(seed)) -
+                              static_cast<double>(nextRandom(seed))) * rnd;
+            double q = floor(v + d + 0.5);
+            if (q > full) q = full;
+            else if (q < -full - 1.0) q = -full - 1.0;
+            double e = q - v;
+            /* After a clipped sample the error is large; bounding it keeps the loop stable. */
+            if (e > 2.0) e = 2.0;
+            else if (e < -2.0) e = -2.0;
+            for (int k = taps - 1; k > 0; --k) hist[k] = hist[k - 1];
+            hist[0] = e;
+            buf[f * ch + c] = static_cast<float>(q * inv);
+        }
+    }
+    ctx->ditherSeed = seed;
+}
+
+/** Runs the dither flavour chosen in [DspContext::ditherType] at [DspContext::ditherBits]. */
+static void applyDitherByType(float *__restrict buf, int numFrames, int ch, DspContext *ctx) {
+    const int totalSamples = numFrames * ch;
+    const bool shapingOk = ch > 0 && ch <= kDspNsMaxChannels && ctx->sampleRate <= 50000;
+    switch (ctx->ditherType) {
+        case kDitherTypeOff:
+            return;
+        case kDitherTypeRectangular:
+            applyDitherRectangular(buf, totalSamples, ctx);
+            return;
+        case kDitherTypeTriangularHp:
+            if (ch > 0 && ch <= kDspNsMaxChannels) {
+                applyDitherTriangularHp(buf, numFrames, ch, ctx);
+                return;
+            }
+            break;
+        case kDitherTypeShapedLipshitz:
+            if (shapingOk) { applyDitherShaped(buf, numFrames, ch, ctx, kNsLipshitz, 5); return; }
+            break;
+        case kDitherTypeShapedFWeighted:
+            if (shapingOk) { applyDitherShaped(buf, numFrames, ch, ctx, kNsFWeighted, 9); return; }
+            break;
+        case kDitherTypeShapedModifiedE:
+            if (shapingOk) { applyDitherShaped(buf, numFrames, ch, ctx, kNsModifiedE, 9); return; }
+            break;
+        case kDitherTypeShapedImprovedE:
+            if (shapingOk) { applyDitherShaped(buf, numFrames, ch, ctx, kNsImprovedE, 9); return; }
+            break;
+        default:
+            break;
+    }
+    /* Triangular, or a shaped type at a rate/channel count it was not designed for. */
+    applyDither(buf, totalSamples, ctx);
+}
+
+/** Clears noise-shaping and high-pass dither history (on type or word-length changes). */
+static void resetDitherState(DspContext *ctx) {
+    for (int c = 0; c < kDspNsMaxChannels; ++c) {
+        for (int k = 0; k < kDspNsMaxTaps; ++k) ctx->nsErr[c][k] = 0.0;
+        ctx->hpDitherPrev[c] = 0.f;
+    }
+}
+
 /* ============================================================================================
  * Sound effects: Bass Enhance, Loudness, Clarity, Spatial Audio and Volume Leveler.
  *
@@ -1685,6 +1807,12 @@ Java_app_simple_felicity_engine_processors_DspProcessor_nativeDspCreate(
     updateLimiterRelease(ctx);
     ctx->ditherBits = 0;
     ctx->ditherSeed = 0x9E3779B9u;
+    ctx->ditherType = kDitherTypeTriangular;
+    resetDitherState(ctx);
+    ctx->bassShelfHz = kDspBassShelfHz;
+    ctx->trebleShelfHz = kDspTrebleShelfHz;
+    ctx->bassShelfDb = 0.f;
+    ctx->trebleShelfDb = 0.f;
 
     ctx->bassCoeffs = identityBiquad();
     ctx->bassTargetCoeffs = identityBiquad();
@@ -1805,10 +1933,13 @@ Java_app_simple_felicity_engine_processors_DspProcessor_nativeDspConfigure(
     ctx->limiterGain = 1.0f;
     updateLimiterRelease(ctx);
     updateCrossfeed(ctx);
-    const BiquadCoeffs bass = computeLowShelf(kDspBassShelfHz, 0.f, ctx->sampleRate);
+    const BiquadCoeffs bass = computeLowShelf(ctx->bassShelfHz, 0.f, ctx->sampleRate);
     ctx->bassCoeffs = bass;
     ctx->bassTargetCoeffs = bass;
-    const BiquadCoeffs treble = computeHighShelf(kDspTrebleShelfHz, 0.f, ctx->sampleRate);
+    ctx->bassShelfDb = 0.f;
+    ctx->trebleShelfDb = 0.f;
+    resetDitherState(ctx);
+    const BiquadCoeffs treble = computeHighShelf(ctx->trebleShelfHz, 0.f, ctx->sampleRate);
     ctx->trebleCoeffs = treble;
     ctx->trebleTargetCoeffs = treble;
 
@@ -1891,11 +2022,13 @@ Java_app_simple_felicity_engine_processors_DspProcessor_nativeDspSetEqBands(
 
     ctx->eqFlat = !anyActive;
 
-    ctx->bassTargetCoeffs = computeLowShelf(kDspBassShelfHz, static_cast<float>(bassDb),
+    ctx->bassShelfDb = static_cast<float>(bassDb);
+    ctx->trebleShelfDb = static_cast<float>(trebleDb);
+    ctx->bassTargetCoeffs = computeLowShelf(ctx->bassShelfHz, static_cast<float>(bassDb),
                                             ctx->sampleRate);
     ctx->bassFlat = fabsf(static_cast<float>(bassDb)) < kDspFlatThresholdDb;
 
-    ctx->trebleTargetCoeffs = computeHighShelf(kDspTrebleShelfHz, static_cast<float>(trebleDb),
+    ctx->trebleTargetCoeffs = computeHighShelf(ctx->trebleShelfHz, static_cast<float>(trebleDb),
                                                ctx->sampleRate);
     ctx->trebleFlat = fabsf(static_cast<float>(trebleDb)) < kDspFlatThresholdDb;
 }
@@ -1943,13 +2076,41 @@ Java_app_simple_felicity_engine_processors_DspProcessor_nativeDspSetBassAndTrebl
     auto *ctx = reinterpret_cast<DspContext *>(handle);
     if (!ctx) return;
 
-    ctx->bassTargetCoeffs = computeLowShelf(kDspBassShelfHz, static_cast<float>(bassDb),
+    ctx->bassShelfDb = static_cast<float>(bassDb);
+    ctx->trebleShelfDb = static_cast<float>(trebleDb);
+    ctx->bassTargetCoeffs = computeLowShelf(ctx->bassShelfHz, static_cast<float>(bassDb),
                                             ctx->sampleRate);
     ctx->bassFlat = fabsf(static_cast<float>(bassDb)) < kDspFlatThresholdDb;
 
-    ctx->trebleTargetCoeffs = computeHighShelf(kDspTrebleShelfHz, static_cast<float>(trebleDb),
+    ctx->trebleTargetCoeffs = computeHighShelf(ctx->trebleShelfHz, static_cast<float>(trebleDb),
                                                ctx->sampleRate);
     ctx->trebleFlat = fabsf(static_cast<float>(trebleDb)) < kDspFlatThresholdDb;
+}
+
+/**
+ * Moves the bass low-shelf and treble high-shelf corner frequencies, keeping their gains.
+ * Corners are clamped to a range every sample rate can represent. The coefficients glide to
+ * the new shape through the usual smoothing, so a change while playing does not click.
+ */
+JNIEXPORT void JNICALL
+Java_app_simple_felicity_engine_processors_DspProcessor_nativeDspSetToneFrequencies(
+        JNIEnv * /*env*/, jobject /*thiz*/,
+        jlong handle, jfloat bassHz, jfloat trebleHz) {
+
+    auto *ctx = reinterpret_cast<DspContext *>(handle);
+    if (!ctx) return;
+
+    const float nyquistSafe = 0.45f * static_cast<float>(ctx->sampleRate);
+    float b = static_cast<float>(bassHz);
+    float t = static_cast<float>(trebleHz);
+    if (!(b >= 20.f)) b = kDspBassShelfHz;
+    if (!(t >= 200.f)) t = kDspTrebleShelfHz;
+    if (b > 1000.f) b = 1000.f;
+    if (t > nyquistSafe) t = nyquistSafe;
+    ctx->bassShelfHz = b;
+    ctx->trebleShelfHz = t;
+    ctx->bassTargetCoeffs = computeLowShelf(b, ctx->bassShelfDb, ctx->sampleRate);
+    ctx->trebleTargetCoeffs = computeHighShelf(t, ctx->trebleShelfDb, ctx->sampleRate);
 }
 
 /**
@@ -2370,9 +2531,9 @@ Java_app_simple_felicity_engine_processors_DspProcessor_nativeDspProcessAudio(
         if (ctx->limiterGain < ctx->meterLimiterMin) ctx->meterLimiterMin = ctx->limiterGain;
     }
 
-    /** Stage 9: TPDF dither, only when the output will be quantized to 16 or 24 bits. */
+    /** Stage 9: dither (plain or noise-shaped), only when the output is quantized to 16 or 24 bits. */
     if (ctx->ditherBits == 16 || ctx->ditherBits == 24) {
-        applyDither(buf, totalSamples, ctx);
+        applyDitherByType(buf, numFrames, ch, ctx);
     }
 
     {
@@ -2670,7 +2831,23 @@ Java_app_simple_felicity_engine_processors_DspProcessor_nativeDspSetDither(
 
     auto *ctx = reinterpret_cast<DspContext *>(handle);
     if (!ctx) return;
-    ctx->ditherBits = (bits == 16 || bits == 24) ? static_cast<int>(bits) : 0;
+    const int newBits = (bits == 16 || bits == 24) ? static_cast<int>(bits) : 0;
+    if (newBits != ctx->ditherBits) resetDitherState(ctx);
+    ctx->ditherBits = newBits;
+}
+
+/** Picks the dither flavour (kDitherType* value); unknown values fall back to triangular. */
+JNIEXPORT void JNICALL
+Java_app_simple_felicity_engine_processors_DspProcessor_nativeDspSetDitherType(
+        JNIEnv * /*env*/, jobject /*thiz*/,
+        jlong handle, jint type) {
+
+    auto *ctx = reinterpret_cast<DspContext *>(handle);
+    if (!ctx) return;
+    const int t = (type >= kDitherTypeOff && type <= kDitherTypeShapedImprovedE)
+                  ? static_cast<int>(type) : kDitherTypeTriangular;
+    if (t != ctx->ditherType) resetDitherState(ctx);
+    ctx->ditherType = t;
 }
 
 /**

@@ -65,8 +65,9 @@ class AdapterPanelVisibility(
                     holder.binding.icon.setImageResource(preference.icon)
                 }
 
-                // Restore the saved state without triggering the listener — otherwise
-                // we'd accidentally write back the same value on every bind, which is wasteful.
+                // setChecked() calls the change listener, and a recycled row still holds the
+                // listener of the row it showed before, so clear it before restoring the state.
+                holder.binding.switchToggle.setOnCheckedChangeListener(null)
                 holder.binding.switchToggle.setChecked(
                         preference.valueAsBooleanProvider ?: false,
                         animateThumb = false

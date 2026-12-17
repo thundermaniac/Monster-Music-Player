@@ -145,13 +145,15 @@ class AudioPipelineDialog : MediaBottomDialogFragment() {
         // Resampler — Build a detailed chain if multiple resampling stages exist
         val swResampling = snapshot.inputSampleRate > 0 && snapshot.inputSampleRate != snapshot.outputSampleRate
         val hwResampling = snapshot.outputSampleRate > 0 && snapshot.outputSampleRate != snapshot.deviceSampleRate
+        // Oboe converts inside the app before audio reaches Android; elsewhere Android's mixer does.
+        val systemResampler = if (snapshot.audioOutputMode == "Oboe") "Oboe" else "Android"
 
         val ioRateValue = when {
             swResampling && hwResampling -> {
                 val inStr = getString(R.string.format_hz, snapshot.inputSampleRate)
                 val midStr = getString(R.string.format_hz, snapshot.outputSampleRate)
                 val outStr = getString(R.string.format_hz, snapshot.deviceSampleRate)
-                "$inStr ➔ $midStr (Felicity) ➔ $outStr (HAL)"
+                "$inStr ➔ $midStr (Felicity) ➔ $outStr ($systemResampler)"
             }
             swResampling -> {
                 val inStr = getString(R.string.format_hz, snapshot.inputSampleRate)
@@ -161,7 +163,7 @@ class AudioPipelineDialog : MediaBottomDialogFragment() {
             hwResampling -> {
                 val inStr = getString(R.string.format_hz, snapshot.outputSampleRate)
                 val outStr = getString(R.string.format_hz, snapshot.deviceSampleRate)
-                "$inStr ➔ $outStr (Android HAL)"
+                "$inStr ➔ $outStr ($systemResampler)"
             }
             else -> {
                 if (snapshot.inputSampleRate > 0) {

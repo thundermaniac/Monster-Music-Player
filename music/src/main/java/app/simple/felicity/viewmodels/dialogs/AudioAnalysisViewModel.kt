@@ -145,7 +145,7 @@ class AudioAnalysisViewModel @AssistedInject constructor(
      * Builds a multi-line "label  value" block, one line per channel, in the same
      * padded style the audio information dialog uses for replay gain.
      */
-    private inline fun perChannel(labels: List<String>, values: FloatArray, format: (Float) -> String): String {
+    private inline fun perChannel(labels: List<String>, values: FloatArray, crossinline format: (Float) -> String): String {
         return values.indices.joinToString("\n") { labels[it].padEnd(PAD) + format(values[it]) }
     }
 

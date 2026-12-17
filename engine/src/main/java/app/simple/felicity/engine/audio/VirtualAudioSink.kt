@@ -29,7 +29,13 @@ import java.nio.ByteOrder
  */
 @UnstableApi
 class VirtualAudioSink(
-        private val mixer: SharedAudioMixer
+        private val mixer: SharedAudioMixer,
+        /**
+         * Ask decoders for 32-bit float even when the hardware output is 16-bit. Used with
+         * Felicity's FFmpeg decoder so nothing is rounded to 16 bits before the float DSP; the
+         * only reduction to the output bit depth (and its dither) happens once, at the end.
+         */
+        private val preferFloatDecoding: Boolean = false
 ) : AudioSink {
 
     /** One decoded buffer, already converted to interleaved float. */
@@ -61,6 +67,10 @@ class VirtualAudioSink(
     private var cfgSampleRate = 0
     private var cfgChannels = 0
     private var cfgEncoding = C.ENCODING_INVALID
+
+    /** PCM encoding the decoder is delivering right now, or [C.ENCODING_INVALID]. */
+    val decoderOutputEncoding: Int
+        get() = synchronized(lock) { cfgEncoding }
 
     // Bytes per sample when the renderer delivers big-endian PCM that must be swapped, otherwise 0.
     private var swapBytesBytesPerSample = 0
@@ -196,9 +206,10 @@ class VirtualAudioSink(
         if (format.channelCount !in 1..MAX_CHANNELS) return AudioSink.SINK_FORMAT_UNSUPPORTED
         return when (format.pcmEncoding) {
             C.ENCODING_PCM_16BIT -> AudioSink.SINK_FORMAT_SUPPORTED_DIRECTLY
-            // Decoders only produce float when we say so, which keeps 16-bit mode on 16-bit.
+            // Decoders only produce float when we say so: with Hi-Res output, or with
+            // Felicity's own decoder, which decodes straight into the float pipeline.
             C.ENCODING_PCM_FLOAT ->
-                if (mixer.floatOutput) AudioSink.SINK_FORMAT_SUPPORTED_DIRECTLY
+                if (mixer.floatOutput || preferFloatDecoding) AudioSink.SINK_FORMAT_SUPPORTED_DIRECTLY
                 else AudioSink.SINK_FORMAT_SUPPORTED_WITH_TRANSCODING
             C.ENCODING_PCM_8BIT,
             C.ENCODING_PCM_24BIT,

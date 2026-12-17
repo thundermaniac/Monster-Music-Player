@@ -233,8 +233,8 @@
     <string name="balance">Balance</string>
     <string name="alignment">Alignment</string>
     <string name="text_size">Text Size</string>
-    <string name="fallback_to_software_decoder">Fallback To Software Decoder</string>
-    <string name="fallback_to_software_decoder_summary">Quietly fallback to software decoder if system hardware fails to play an audio file.</string>
+    <string name="fallback_to_software_decoder">Decoder Fallback</string>
+    <string name="fallback_to_software_decoder_summary">If a song fails to decode, quietly try it once more with the other decoder (Felicity\'s FFmpeg or Android\'s) before skipping it.</string>
     <string name="playing_queue">Playing Queue</string>
 
     <!-- Queue replacement confirmation -->
@@ -545,7 +545,7 @@
     <string name="current_queue">Queue %1$d</string>
     <string name="rename">Rename</string>
     <string name="clear_queue">Clear</string>
-    <string name="usb_dac_control_summary">Use app\'s internal DAC driver to create a direct audio output via DAC.</string>
+    <string name="usb_dac_control_summary">Experimental. Use app\'s internal DAC driver to create a direct audio output via DAC, bypassing the Android mixer.</string>
     <string name="stack_media_controls">Stack Media Controls</string>
     <string name="stack_media_controls_summary">Stack media controls with waveform to create more vertical space.</string>
     <string name="show_forward_rewind_buttons">Show Forward/Rewind Buttons</string>
@@ -603,10 +603,52 @@
     <string name="resampler_quality_standard">Standard (100 dB)</string>
     <string name="resampler_quality_high">High (120 dB)</string>
     <string name="resampler_quality_ultra">Very High (SoX-class, 150 dB)</string>
-    <string name="resampler_cutoff">Resampler Cutoff</string>
+    <string name="resampler_cutoff_title">Resampler Cutoff</string>
     <string name="resampler_cutoff_summary">Highest frequency kept unchanged, as a share of the lower Nyquist frequency. Higher keeps more treble but needs a longer filter (more battery). Applies from the next song.</string>
     <string name="dither">Dither</string>
-    <string name="dither_summary">Adds very low noise when audio is reduced to 16-bit or 24-bit, which removes harsh distortion in quiet parts and fade-outs. Has no effect with Hi-Res (float) output.</string>
+    <string name="dither_summary">Adds very low noise when audio is reduced to 16-bit or 24-bit, which removes harsh distortion in quiet parts and fade-outs. Noise-shaped types move that noise to high frequencies where it is hardest to hear (44.1/48 kHz only). Has no effect with Hi-Res (float) output.</string>
+    <string name="dither_rectangular">Rectangular</string>
+    <string name="dither_triangular">Triangular (TPDF)</string>
+    <string name="dither_triangular_hp">High-pass TPDF</string>
+    <string name="dither_shaped_lipshitz">Shaped: Lipshitz</string>
+    <string name="dither_shaped_f_weighted">Shaped: F-weighted</string>
+    <string name="dither_shaped_modified_e">Shaped: modified E</string>
+    <string name="dither_shaped_improved_e">Shaped: improved E</string>
+    <string name="output_sample_rate">Output Sample Rate</string>
+    <string name="output_sample_rate_summary">The rate audio is sent to the output at. Follow Track changes the output with every song: to the song\'s own rate when the device can play it, otherwise to the device\'s rate, so the song is resampled once, by Felicity. A fixed rate resamples every song to that rate.</string>
+    <string name="audio_focus">Audio Focus</string>
+    <string name="audio_focus_pause_on_duck">Pause For Short Sounds</string>
+    <string name="audio_focus_pause_on_duck_summary">Pause for notification sounds and navigation prompts instead of playing on more quietly.</string>
+    <string name="audio_focus_duck_level">Volume During Short Sounds</string>
+    <string name="audio_focus_duck_level_summary">How loud music keeps playing while a notification or navigation prompt is heard.</string>
+    <string name="audio_focus_resume_after_call">Resume After Calls</string>
+    <string name="audio_focus_resume_after_call_summary">Start playing again when a phone or VoIP call ends.</string>
+    <string name="audio_focus_resume_after_interruption">Resume After Interruptions</string>
+    <string name="audio_focus_resume_after_interruption_summary">Start playing again when another app\'s short interruption ends, such as a voice assistant.</string>
+    <string name="audio_focus_ignore">Ignore Other Apps</string>
+    <string name="audio_focus_ignore_summary">Keep playing when other apps play sound or a call comes in. Both will be heard at once.</string>
+    <string name="follow_track">Follow Track</string>
+    <string name="tone_controls">Tone Controls</string>
+    <string name="bass_frequency">Bass Frequency</string>
+    <string name="bass_frequency_summary">Corner frequency of the bass tone control. Lower values only move the deep bass.</string>
+    <string name="treble_frequency">Treble Frequency</string>
+    <string name="treble_frequency_summary">Corner frequency of the treble tone control. Higher values only move the airy top end.</string>
+    <string name="crossfade_mode">Crossfade When</string>
+    <string name="crossfade_mode_summary">Which automatic track changes crossfade. Manual skips follow their own setting.</string>
+    <string name="crossfade_mode_always">Always</string>
+    <string name="crossfade_mode_shuffle">Shuffle only</string>
+    <string name="crossfade_mode_skip_album">Not within an album</string>
+    <string name="decoder_choice_summary">Which decoder turns your files into audio. Felicity\'s own decoder handles every format the same way on every phone, straight into the 32-bit float engine.</string>
+    <string name="decoder_felicity">Felicity (FFmpeg)</string>
+    <string name="decoder_felicity_summary">Built-in decoder for every format, decoded to 32-bit float. Formats it cannot open use the phone\'s decoder automatically.</string>
+    <string name="decoder_android">Android System</string>
+    <string name="decoder_android_summary">The phone\'s own MediaCodec decoders, rounded to 16-bit unless Hi-Res output is on.</string>
+    <string name="replay_gain_preamp">ReplayGain Preamp</string>
+    <string name="replay_gain_preamp_summary">Extra gain added to every ReplayGain value.</string>
+    <string name="replay_gain_untagged">Songs Without ReplayGain</string>
+    <string name="replay_gain_untagged_summary">Gain used for songs that have no ReplayGain tags.</string>
+    <string name="replay_gain_prevent_clipping">Prevent Clipping</string>
+    <string name="replay_gain_prevent_clipping_summary">Uses the peak tag so ReplayGain never pushes a song past full scale.</string>
     <string name="output_limiter">Output Limiter</string>
     <string name="output_limiter_summary">Stops loud boosts from the preamp, equalizer or bass from clipping, so you can raise them without distortion.</string>
     <string name="signal_levels">Signal levels</string>
@@ -616,15 +658,56 @@
     <string name="mono_output_summary">Plays the same sound in both ears. Useful with a single earbud or a mono speaker.</string>
     <!-- Poweramp-inspired UI redesign labels -->
     <string name="audio_info">Audio Info</string>
-    <string name="balance">Balance</string>
     <string name="limiter">Limiter</string>
-    <string name="effects">Effects</string>
     <string name="view_artwork">Artwork</string>
     <string name="view_lyrics">Lyrics</string>
     <string name="view_visualizer">Visualizer</string>
     <string name="now_playing">Now Playing</string>
-    <string name="close">Close</string>
     <string name="eq_active">Active</string>
     <string name="eq_bypassed">Bypassed</string>
     <string name="play_all">Play All</string>
+
+    <!-- Dolby Atmos, spatial audio and system effects -->
+    <string name="dolby_atmos_and_spatial_audio">Dolby Atmos &amp; Spatial Audio</string>
+    <string name="dolby_atmos">Dolby Atmos</string>
+    <string name="dolby_atmos_found">Built into this phone: %1$s. Tap to open its controls for Felicity. Works with the AudioTrack output.</string>
+    <string name="dolby_atmos_not_found">This phone\'s firmware has no Dolby effect. Tap to open the phone\'s own sound effects instead.</string>
+    <string name="dolby_panel_failed">Could not open the phone\'s sound effects.</string>
+    <string name="spatial_audio_system">Phone Spatial Audio</string>
+    <string name="spatial_audio_system_summary">Lets the phone\'s spatial audio engine (Dolby Atmos for headphones on phones that have it) render Felicity\'s output. Works with the AudioTrack output.</string>
+    <string name="spatial_status_unsupported">Status: this phone has no spatial audio engine.</string>
+    <string name="spatial_status_off_in_system">Status: also turn on spatial audio in the phone\'s sound settings.</string>
+    <string name="spatial_status_unavailable">Status: not available for the current output. Try headphones.</string>
+    <string name="spatial_status_ready">Status: ready for the current output.</string>
+    <string name="spatial_status_head_tracking">Head tracking is available.</string>
+    <string name="system_effects_session">Share Audio Session</string>
+    <string name="system_effects_session_summary">Lets the phone\'s Dolby Atmos, MiSound and equalizer apps attach to Felicity\'s playback.</string>
+    <string name="dolby_decoders">Dolby Decoders</string>
+    <string name="dolby_decoders_found">This phone can decode: %1$s.</string>
+    <string name="dolby_decoders_none">No Dolby decoder on this phone. The FFmpeg decoder still plays Dolby Digital and Dolby Digital Plus, without the Atmos height channels.</string>
+
+    <!-- Direct Volume Control -->
+    <string name="direct_volume_control">Direct Volume Control (DVC)</string>
+    <string name="direct_volume_control_summary">Keeps the phone volume at maximum and sets the loudness inside Felicity\'s 32-bit engine instead, so the volume keys control Felicity directly. Full resolution at every volume and more headroom for the equalizer.</string>
+    <string name="dvc_bluetooth">DVC on Bluetooth</string>
+    <string name="dvc_bluetooth_summary">Also use DVC for Bluetooth outputs. Leave it off if your headset has its own volume control.</string>
+    <!-- Player look -->
+    <string name="player_background">Player Background</string>
+    <string name="player_background_summary">What fills the player screen behind the album art.</string>
+    <string name="background_blurred_art">Blurred Art</string>
+    <string name="background_blurred_art_desc">A soft blur of the album cover.</string>
+    <string name="background_gradient">Gradient</string>
+    <string name="background_gradient_desc">A diagonal blend of the cover\'s own colors.</string>
+    <string name="background_radial_glow">Radial Glow</string>
+    <string name="background_radial_glow_desc">The cover\'s main color glows behind the art.</string>
+    <string name="background_plain">Plain</string>
+    <string name="background_plain_desc">Theme color only, no artwork.</string>
+    <string name="background_blur">Background Blur</string>
+    <string name="background_blur_summary">How soft the blurred album-art background looks.</string>
+    <string name="medium">Medium</string>
+    <string name="strong">Strong</string>
+    <string name="album_art_transition">Album Art Transition</string>
+    <string name="album_art_transition_summary">Swipe animation between songs in the Simple and Faded players.</string>
+    <string name="cube">Cube</string>
+    <string name="flip">Flip</string>
 </resources>

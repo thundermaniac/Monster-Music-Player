@@ -8,6 +8,7 @@ import android.os.Process
 import android.os.SystemClock
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.DeviceInfo
 import androidx.media3.common.Format
 import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
@@ -23,10 +24,13 @@ import androidx.media3.exoplayer.LoadControl
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import app.simple.felicity.engine.audio.OutputRoute
 import app.simple.felicity.engine.audio.SharedAudioMixer
 import app.simple.felicity.engine.audio.VirtualAudioSink
 import app.simple.felicity.engine.factories.AppExtractorsFactory
 import app.simple.felicity.preferences.AudioPreferences
+import app.simple.felicity.preferences.ShufflePreferences
+import java.util.concurrent.CopyOnWriteArraySet
 
 /**
  * Owns two [ExoPlayer] instances (A and B) that both render into the same [SharedAudioMixer]
@@ -39,6 +43,11 @@ import app.simple.felicity.preferences.AudioPreferences
  *
  * Because the service only ever sees the active player, events the idle player produced while it
  * was pre-rolling are swallowed and the relevant ones are synthesized at swap time.
+ *
+ * Audio focus is not handled by either player. Letting Media3 do it meant handing focus from the
+ * outgoing player to the incoming one on every track change: Felicity briefly held no focus at
+ * all, and an incoming request could make the outgoing player pause itself. The service owns
+ * focus instead, through one [AudioFocusController] for the whole engine.
  */
 @UnstableApi
 class CrossfadePlayerManager(
@@ -98,10 +107,16 @@ class CrossfadePlayerManager(
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val extractorsFactory = AppExtractorsFactory()
-    private val audioAttributes = AudioAttributes.Builder()
+    private var audioAttributes = buildAudioAttributes(AudioPreferences.isSpatialAudioEnabled())
+
+    /**
+     * Spatialization stays NEVER unless the user turned on spatial audio, in which case AUTO lets
+     * Android's spatializer (Dolby Atmos for headphones on phones that ship it) render the output.
+     */
+    private fun buildAudioAttributes(spatial: Boolean): AudioAttributes = AudioAttributes.Builder()
         .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
         .setUsage(C.USAGE_MEDIA)
-        .setSpatializationBehavior(C.SPATIALIZATION_BEHAVIOR_NEVER)
+        .setSpatializationBehavior(if (spatial) C.SPATIALIZATION_BEHAVIOR_AUTO else C.SPATIALIZATION_BEHAVIOR_NEVER)
         .build()
 
     // DefaultLoadControl refuses to be shared between players on different playback threads.
@@ -142,6 +157,36 @@ class CrossfadePlayerManager(
     private fun resolveReplayGain(item: MediaItem?): Float = replayGainResolver?.invoke(item) ?: 1.0f
 
     /**
+     * When automatic track changes crossfade, one of the AudioPreferences.CROSSFADE_MODE_*
+     * values. Manual skips are governed separately and are not affected.
+     */
+    var autoCrossfadeMode: Int = AudioPreferences.CROSSFADE_MODE_ALWAYS
+
+    /** True when the automatic change from the current item to [next] should crossfade. */
+    private fun autoCrossfadeWanted(out: ExoPlayer, next: Int): Boolean = when (autoCrossfadeMode) {
+        AudioPreferences.CROSSFADE_MODE_SHUFFLE_ONLY -> ShufflePreferences.isShuffleEnabled()
+        AudioPreferences.CROSSFADE_MODE_SKIP_SAME_ALBUM ->
+            !isSameAlbum(out.currentMediaItem, out.getMediaItemAt(next))
+        else -> true
+    }
+
+    /**
+     * Two queue items belong to the same album when the album title matches and so does the
+     * album artist (or, without one, the artist). Such neighbours are usually meant to flow
+     * into each other (live albums, DJ mixes, classical works), so they play gaplessly.
+     */
+    private fun isSameAlbum(a: MediaItem?, b: MediaItem?): Boolean {
+        val ma = a?.mediaMetadata ?: return false
+        val mb = b?.mediaMetadata ?: return false
+        val albumA = ma.albumTitle?.toString()?.trim().orEmpty()
+        val albumB = mb.albumTitle?.toString()?.trim().orEmpty()
+        if (albumA.isEmpty() || !albumA.equals(albumB, ignoreCase = true)) return false
+        val artistA = (ma.albumArtist ?: ma.artist)?.toString()?.trim().orEmpty()
+        val artistB = (mb.albumArtist ?: mb.artist)?.toString()?.trim().orEmpty()
+        return artistA.isEmpty() || artistB.isEmpty() || artistA.equals(artistB, ignoreCase = true)
+    }
+
+    /**
      * Re-evaluates the ReplayGain of the active track, and of a pre-rolled one. The outgoing
      * slot of a running crossfade is deliberately left alone so it fades with its own gain.
      */
@@ -156,6 +201,10 @@ class CrossfadePlayerManager(
         }
     }
     private val active: Slot get() = if (activeIsA) slotA else slotB
+
+    /** PCM encoding the active player's decoder is producing, or [C.ENCODING_INVALID]. */
+    val activeDecoderOutputEncoding: Int
+        get() = active.sink.decoderOutputEncoding
     private val idle: Slot get() = if (activeIsA) slotB else slotA
 
     val activePlayer: ExoPlayer?
@@ -174,11 +223,12 @@ class CrossfadePlayerManager(
     }
 
     init {
-        slotA = buildSlot(handleAudioFocus = true)
-        slotB = buildSlot(handleAudioFocus = false)
+        slotA = buildSlot()
+        slotB = buildSlot()
         sharedMixer.sinkA = slotA.sink
         sharedMixer.sinkB = slotB.sink
         sharedMixer.onCrossfadeComplete = { sink, token -> mainHandler.post { onFadeFinished(sink, token) } }
+        sharedMixer.followRateResolver = { trackRate -> OutputRoute.followRate(context, trackRate) }
         sharedMixer.start()
         mainHandler.postDelayed(tickRunnable, TICK_MS)
     }
@@ -187,8 +237,11 @@ class CrossfadePlayerManager(
     // Construction
     // ---------------------------------------------------------------------------------------------
 
-    private fun buildSlot(handleAudioFocus: Boolean): Slot {
-        val sink = VirtualAudioSink(sharedMixer)
+    private fun buildSlot(): Slot {
+        val sink = VirtualAudioSink(
+                sharedMixer,
+                preferFloatDecoding = extensionRendererMode == DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
+        )
         sink.setAudioProcessors(audioProcessorManager.getPreMixProcessors())
 
         val renderersFactory = object : DefaultRenderersFactory(context) {
@@ -203,7 +256,7 @@ class CrossfadePlayerManager(
 
         val player = ExoPlayer.Builder(context, renderersFactory)
             .setMediaSourceFactory(DefaultMediaSourceFactory(context, extractorsFactory))
-            .setAudioAttributes(audioAttributes, handleAudioFocus)
+            .setAudioAttributes(audioAttributes, false)
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_LOCAL)
             .setLoadControl(loadControl)
@@ -342,7 +395,8 @@ class CrossfadePlayerManager(
                 out.playbackState == Player.STATE_READY &&
                 !out.pauseAtEndOfMediaItems &&
                 out.repeatMode != Player.REPEAT_MODE_ONE &&
-                next != C.INDEX_UNSET
+                next != C.INDEX_UNSET &&
+                autoCrossfadeWanted(out, next)
         if (!crossfadeAllowed) {
             invalidatePreroll()
             return
@@ -470,10 +524,6 @@ class CrossfadePlayerManager(
             }
         }
 
-        // Hand audio focus over so the incoming player does not make the outgoing one pause itself.
-        out.setAudioAttributes(audioAttributes, false)
-        inn.setAudioAttributes(audioAttributes, true)
-
         activeIsA = !activeIsA
 
         // The outgoing player must not advance into the next item on its own anymore.
@@ -584,7 +634,119 @@ class CrossfadePlayerManager(
         return sessionPlayer ?: SessionPlayer(active.player).also { sessionPlayer = it }
     }
 
+    /**
+     * Switches the spatialization behavior of both players. The hardware sink rebuilds its
+     * AudioTrack with the new attributes, so the change is heard right away.
+     */
+    fun setSpatialAudioEnabled(enabled: Boolean) {
+        if (released) return
+        audioAttributes = buildAudioAttributes(enabled)
+        active.player.setAudioAttributes(audioAttributes, false)
+        idle.player.setAudioAttributes(audioAttributes, false)
+    }
+
+    /**
+     * Tells the media session that the Direct Volume Control state or level changed, so the
+     * system volume panel and the volume keys follow Felicity's own volume. Main thread only.
+     */
+    fun notifyDeviceVolumeStateChanged() {
+        if (released) return
+        (sessionPlayer as? SessionPlayer)?.dispatchDeviceVolumeState()
+    }
+
     private inner class SessionPlayer(val internalPlayer: ExoPlayer) : ForwardingPlayer(internalPlayer) {
+
+        // ---- Direct Volume Control ------------------------------------------------------------ //
+        // While DVC is active the session reports a remote playback device whose volume is
+        // Felicity's own 0..100 volume step, so Android sends the volume keys and the system
+        // volume slider here instead of moving STREAM_MUSIC (which DVC keeps at maximum).
+
+        private val deviceListeners = CopyOnWriteArraySet<Player.Listener>()
+
+        private val dvc: Boolean get() = PlaybackVolumeManager.isDvcActive
+
+        override fun addListener(listener: Player.Listener) {
+            super.addListener(listener)
+            deviceListeners.add(listener)
+        }
+
+        override fun removeListener(listener: Player.Listener) {
+            super.removeListener(listener)
+            deviceListeners.remove(listener)
+        }
+
+        fun dispatchDeviceVolumeState() {
+            val info = deviceInfo
+            val volume = deviceVolume
+            val muted = isDeviceMuted
+            val commands = availableCommands
+            for (listener in deviceListeners) {
+                listener.onDeviceInfoChanged(info)
+                listener.onDeviceVolumeChanged(volume, muted)
+                listener.onAvailableCommandsChanged(commands)
+            }
+        }
+
+        override fun getAvailableCommands(): Player.Commands {
+            val commands = super.getAvailableCommands()
+            if (!dvc) return commands
+            return commands.buildUpon()
+                .addAll(Player.COMMAND_GET_DEVICE_VOLUME,
+                        Player.COMMAND_SET_DEVICE_VOLUME,
+                        Player.COMMAND_SET_DEVICE_VOLUME_WITH_FLAGS,
+                        Player.COMMAND_ADJUST_DEVICE_VOLUME,
+                        Player.COMMAND_ADJUST_DEVICE_VOLUME_WITH_FLAGS)
+                .build()
+        }
+
+        override fun isCommandAvailable(command: Int): Boolean = availableCommands.contains(command)
+
+        override fun getDeviceInfo(): DeviceInfo =
+            if (dvc) PlaybackVolumeManager.dvcDeviceInfo else super.getDeviceInfo()
+
+        override fun getDeviceVolume(): Int =
+            if (dvc) PlaybackVolumeManager.getVolumeStep() else super.getDeviceVolume()
+
+        override fun isDeviceMuted(): Boolean =
+            if (dvc) PlaybackVolumeManager.getVolumeStep() == 0 else super.isDeviceMuted()
+
+        override fun setDeviceVolume(volume: Int, flags: Int) {
+            if (dvc) PlaybackVolumeManager.setVolumeStep(volume) else super.setDeviceVolume(volume, flags)
+        }
+
+        @Deprecated("Deprecated in Java")
+        override fun setDeviceVolume(volume: Int) {
+            if (dvc) PlaybackVolumeManager.setVolumeStep(volume) else @Suppress("DEPRECATION") super.setDeviceVolume(volume)
+        }
+
+        override fun increaseDeviceVolume(flags: Int) {
+            if (dvc) PlaybackVolumeManager.adjustVolumeStep(PlaybackVolumeManager.KEY_STEP) else super.increaseDeviceVolume(flags)
+        }
+
+        @Deprecated("Deprecated in Java")
+        override fun increaseDeviceVolume() {
+            if (dvc) PlaybackVolumeManager.adjustVolumeStep(PlaybackVolumeManager.KEY_STEP) else @Suppress("DEPRECATION") super.increaseDeviceVolume()
+        }
+
+        override fun decreaseDeviceVolume(flags: Int) {
+            if (dvc) PlaybackVolumeManager.adjustVolumeStep(-PlaybackVolumeManager.KEY_STEP) else super.decreaseDeviceVolume(flags)
+        }
+
+        @Deprecated("Deprecated in Java")
+        override fun decreaseDeviceVolume() {
+            if (dvc) PlaybackVolumeManager.adjustVolumeStep(-PlaybackVolumeManager.KEY_STEP) else @Suppress("DEPRECATION") super.decreaseDeviceVolume()
+        }
+
+        override fun setDeviceMuted(muted: Boolean, flags: Int) {
+            if (dvc) PlaybackVolumeManager.setMuted(muted) else super.setDeviceMuted(muted, flags)
+        }
+
+        @Deprecated("Deprecated in Java")
+        override fun setDeviceMuted(muted: Boolean) {
+            if (dvc) PlaybackVolumeManager.setMuted(muted) else @Suppress("DEPRECATION") super.setDeviceMuted(muted)
+        }
+
+        // ---- Crossfade-aware navigation ------------------------------------------------------- //
 
         override fun seekToNext() {
             if (!requestCrossfadeTo(internalPlayer.nextMediaItemIndex)) {

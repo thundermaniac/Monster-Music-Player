@@ -39,6 +39,12 @@ object PlaybackVolumeManager {
     const val KEY_STEP = 5
 
     /**
+     * Wait between the two halves of a DVC switch (gain and system volume). Longer than the
+     * deepest output buffer, so audio already queued never plays at unity gain at full volume.
+     */
+    private const val DVC_SWITCH_DELAY_MS = 1000L
+
+    /**
      * Silence kept after a fade-out has reached zero before the player is actually paused, so
      * the audio still queued in the output buffer (already faded) plays out.
      */
@@ -79,7 +85,7 @@ object PlaybackVolumeManager {
     private var pendingAction: (() -> Unit)? = null
     private var pendingFadeId = -1
 
-    private val runPendingAction = Runnable {
+    private val runPendingAction: Runnable = Runnable {
         val action = pendingAction
         pendingAction = null
         pendingFadeId = -1
@@ -87,7 +93,7 @@ object PlaybackVolumeManager {
         action?.invoke()
     }
 
-    private val safetyRunnable = Runnable {
+    private val safetyRunnable: Runnable = Runnable {
         if (pendingAction != null) {
             Log.w(TAG, "Fade-out did not report completion, running the pending action anyway")
             runPendingAction.run()
@@ -108,6 +114,8 @@ object PlaybackVolumeManager {
     /** Restores the system volume if DVC had pinned it and drops every pending action. */
     fun detach() {
         cancelPendingFadeOut()
+        mainHandler.removeCallbacks(pinSystemVolume)
+        mainHandler.removeCallbacks(releaseVolumeGain)
         if (isDvcActive) {
             isDvcActive = false
             restoreSystemVolume()
@@ -183,38 +191,67 @@ object PlaybackVolumeManager {
         return true
     }
 
+    /** Raises STREAM_MUSIC to its maximum once the DVC gain is already in the output buffer. */
+    private val pinSystemVolume = Runnable {
+        val am = audioManager ?: return@Runnable
+        if (isDvcActive) setStreamVolumeSafely(am, am.getStreamMaxVolume(AudioManager.STREAM_MUSIC))
+    }
+
+    /** Drops the DVC gain once the restored system volume is already in effect. */
+    private val releaseVolumeGain = Runnable {
+        if (!isDvcActive) processor.setVolumeGain(1.0)
+    }
+
+    /**
+     * The order of the two volume changes matters. Audio already queued in the output buffer was
+     * rendered with the old gain, so switching both at once could play up to a buffer's worth at
+     * unity gain with the system volume already at maximum. Turning DVC on therefore applies the
+     * digital gain first and pins the system volume [DVC_SWITCH_DELAY_MS] later; turning it off
+     * restores the system volume first and removes the gain later. Either way the transition is
+     * briefly quieter, never louder.
+     */
     private fun refreshDvc(seedFromSystem: Boolean) {
         val shouldBeActive = shouldDvcBeActive()
         val am = audioManager
 
         if (shouldBeActive) {
-            if (am != null) {
+            val wasActive = isDvcActive
+            if (!wasActive && am != null) {
                 val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-                if (!isDvcActive) {
-                    val current = am.getStreamVolume(AudioManager.STREAM_MUSIC)
-                    if (PlaybackPreferences.getDvcSavedSystemVolume() < 0) {
-                        PlaybackPreferences.setDvcSavedSystemVolume(current)
-                    }
-                    if (seedFromSystem && max > 0) {
-                        // Start roughly where the user was, instead of blasting at the old DVC level.
-                        PlaybackPreferences.setDvcVolume((current * 100f / max).roundToInt())
-                    }
+                val current = am.getStreamVolume(AudioManager.STREAM_MUSIC)
+                if (PlaybackPreferences.getDvcSavedSystemVolume() < 0) {
+                    PlaybackPreferences.setDvcSavedSystemVolume(current)
                 }
-                // Also re-pins after an output change, since Android keeps one index per device.
-                setStreamVolumeSafely(am, max)
+                if (seedFromSystem && max > 0) {
+                    // Start roughly where the user was, instead of blasting at the old DVC level.
+                    PlaybackPreferences.setDvcVolume((current * 100f / max).roundToInt())
+                }
             }
             isDvcActive = true
+            mainHandler.removeCallbacks(releaseVolumeGain)
+            applyVolumeGain()
+            mainHandler.removeCallbacks(pinSystemVolume)
+            if (wasActive) {
+                // Output change: the gain is already applied, re-pin right away since Android
+                // keeps one volume index per device.
+                pinSystemVolume.run()
+            } else {
+                mainHandler.postDelayed(pinSystemVolume, DVC_SWITCH_DELAY_MS)
+            }
         } else if (isDvcActive) {
             isDvcActive = false
+            mainHandler.removeCallbacks(pinSystemVolume)
             restoreSystemVolume()
+            mainHandler.removeCallbacks(releaseVolumeGain)
+            mainHandler.postDelayed(releaseVolumeGain, DVC_SWITCH_DELAY_MS)
         }
 
-        applyVolumeGain()
         notifyStateChanged()
     }
 
+    /** Applies the DVC gain for [step]. Never raises the gain while DVC is inactive. */
     private fun applyVolumeGain(step: Int = getVolumeStep()) {
-        processor.setVolumeGain(if (isDvcActive) stepToLinear(step) else 1.0)
+        if (isDvcActive) processor.setVolumeGain(stepToLinear(step))
     }
 
     private fun restoreSystemVolume() {

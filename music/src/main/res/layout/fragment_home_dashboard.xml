@@ -33,13 +33,15 @@
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
-                    android:ellipsize="marquee"
-                    android:marqueeRepeatLimit="marquee_forever"
+                    android:ellipsize="end"
                     android:maxLines="1"
                     android:layout_gravity="center_vertical"
-                    android:singleLine="true"
                     android:text="@string/app_name"
                     android:textSize="@dimen/text_size_36"
+                    app:autoSizeTextType="uniform"
+                    app:autoSizeMinTextSize="@dimen/text_size_18"
+                    app:autoSizeMaxTextSize="@dimen/text_size_36"
+                    app:autoSizeStepGranularity="1sp"
                     app:appFontStyle="black"
                     app:textColorStyle="primary" />
 

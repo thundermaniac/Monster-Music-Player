@@ -20,6 +20,37 @@ object AudioPreferences {
     const val RESAMPLER_QUALITY = "resampler_quality"
     const val RESAMPLER_CUTOFF = "resampler_cutoff"
 
+    /**
+     * Int. Dither flavour, one of the DITHER_TYPE_* values. Replaces the older [DITHER] on/off
+     * switch, which is still written so older code paths keep a consistent answer.
+     */
+    const val DITHER_TYPE = "dither_type"
+    const val DITHER_TYPE_OFF = 0
+    const val DITHER_TYPE_RECTANGULAR = 1
+    const val DITHER_TYPE_TRIANGULAR = 2
+    const val DITHER_TYPE_TRIANGULAR_HP = 3
+    const val DITHER_TYPE_SHAPED_LIPSHITZ = 4
+    const val DITHER_TYPE_SHAPED_F_WEIGHTED = 5
+    const val DITHER_TYPE_SHAPED_MODIFIED_E = 6
+    const val DITHER_TYPE_SHAPED_IMPROVED_E = 7
+
+    /**
+     * Int, Hz. The rate the output runs at; 0 follows each track's own sample rate. Any other
+     * value resamples every track to that rate with Felicity's sinc resampler.
+     */
+    const val OUTPUT_SAMPLE_RATE = "output_sample_rate"
+    const val OUTPUT_SAMPLE_RATE_FOLLOW = 0
+    val OUTPUT_SAMPLE_RATES = intArrayOf(OUTPUT_SAMPLE_RATE_FOLLOW, 44100, 48000, 88200, 96000, 176400, 192000)
+
+    /**
+     * Int. When automatic track changes crossfade: always, only while shuffle is on, or never
+     * between consecutive songs of the same album (so gapless albums stay seamless).
+     */
+    const val CROSSFADE_MODE = "crossfade_mode"
+    const val CROSSFADE_MODE_ALWAYS = 0
+    const val CROSSFADE_MODE_SHUFFLE_ONLY = 1
+    const val CROSSFADE_MODE_SKIP_SAME_ALBUM = 2
+
     /** Default resampler passband edge: 95% of the lower Nyquist frequency. */
     const val DEFAULT_RESAMPLER_CUTOFF = 0.95f
 
@@ -42,6 +73,20 @@ object AudioPreferences {
     private const val FALLBACK_TO_SW_DECODER = "fallback_to_sw_decoder"
 
     const val FFT_RESOLUTION = "fft_resolution"
+
+    /**
+     * Boolean, default false. When true the output stream asks Android's spatializer to process
+     * it (spatialization behavior AUTO). On phones with Dolby Atmos for headphones, or any other
+     * system spatial-audio engine, that engine then renders Felicity's output.
+     */
+    const val SPATIAL_AUDIO = "system_spatial_audio"
+
+    /**
+     * Boolean, default true. Announces Felicity's audio session to the system so session-based
+     * effects (the phone's Dolby Atmos panel, MiSound, system or third-party equalizers) can
+     * attach to it, the same way other players expose their session.
+     */
+    const val SYSTEM_EFFECTS_SESSION = "system_effects_session"
 
     // --------------------------------------------------------------------------------------------- //
 
@@ -80,8 +125,13 @@ object AudioPreferences {
         SharedPreferences.getSharedPreferences().edit { putInt(AUDIO_DECODER, decoder) }
     }
 
+    /**
+     * Felicity's own FFmpeg decoder is the default, as in players with a built-in decoder: every
+     * format decodes the same way on every phone, straight to 32-bit float. Formats FFmpeg
+     * cannot open still play through the phone's own decoder automatically.
+     */
     fun getAudioDecoder(): Int {
-        return SharedPreferences.getSharedPreferences().getInt(AUDIO_DECODER, LOCAL_DECODER)
+        return SharedPreferences.getSharedPreferences().getInt(AUDIO_DECODER, FFMPEG)
     }
 
     // --------------------------------------------------------------------------------------------- //
@@ -201,6 +251,47 @@ object AudioPreferences {
         return SharedPreferences.getSharedPreferences().getBoolean(DITHER, false)
     }
 
+    /** One of the DITHER_TYPE_* values; also keeps the legacy [DITHER] switch in step. */
+    fun setDitherType(type: Int) {
+        val t = type.coerceIn(DITHER_TYPE_OFF, DITHER_TYPE_SHAPED_IMPROVED_E)
+        SharedPreferences.getSharedPreferences().edit {
+            putInt(DITHER_TYPE, t)
+            putBoolean(DITHER, t != DITHER_TYPE_OFF)
+        }
+    }
+
+    /** The saved dither flavour; before it was ever chosen, the old switch maps to triangular. */
+    fun getDitherType(): Int {
+        val prefs = SharedPreferences.getSharedPreferences()
+        if (prefs.contains(DITHER_TYPE)) {
+            return prefs.getInt(DITHER_TYPE, DITHER_TYPE_OFF).coerceIn(DITHER_TYPE_OFF, DITHER_TYPE_SHAPED_IMPROVED_E)
+        }
+        return if (isDitherEnabled()) DITHER_TYPE_TRIANGULAR else DITHER_TYPE_OFF
+    }
+
+    /** Output sample rate in Hz, or [OUTPUT_SAMPLE_RATE_FOLLOW] to follow each track. */
+    fun setOutputSampleRate(rate: Int) {
+        val r = if (OUTPUT_SAMPLE_RATES.contains(rate)) rate else OUTPUT_SAMPLE_RATE_FOLLOW
+        SharedPreferences.getSharedPreferences().edit { putInt(OUTPUT_SAMPLE_RATE, r) }
+    }
+
+    fun getOutputSampleRate(): Int {
+        val r = SharedPreferences.getSharedPreferences().getInt(OUTPUT_SAMPLE_RATE, OUTPUT_SAMPLE_RATE_FOLLOW)
+        return if (OUTPUT_SAMPLE_RATES.contains(r)) r else OUTPUT_SAMPLE_RATE_FOLLOW
+    }
+
+    /** One of the CROSSFADE_MODE_* values. */
+    fun setCrossfadeMode(mode: Int) {
+        SharedPreferences.getSharedPreferences().edit {
+            putInt(CROSSFADE_MODE, mode.coerceIn(CROSSFADE_MODE_ALWAYS, CROSSFADE_MODE_SKIP_SAME_ALBUM))
+        }
+    }
+
+    fun getCrossfadeMode(): Int {
+        return SharedPreferences.getSharedPreferences().getInt(CROSSFADE_MODE, CROSSFADE_MODE_ALWAYS)
+                .coerceIn(CROSSFADE_MODE_ALWAYS, CROSSFADE_MODE_SKIP_SAME_ALBUM)
+    }
+
     /** One of the RESAMPLER_QUALITY_* constants. */
     fun setResamplerQuality(quality: Int) {
         SharedPreferences.getSharedPreferences().edit { putInt(RESAMPLER_QUALITY, quality) }
@@ -267,5 +358,23 @@ object AudioPreferences {
 
     fun isUsbDacEnabled(): Boolean {
         return SharedPreferences.getSharedPreferences().getBoolean(IS_USB_DAC, false)
+    }
+
+    // --------------------------------------------------------------------------------------------- //
+
+    fun setSpatialAudio(enabled: Boolean) {
+        SharedPreferences.getSharedPreferences().edit { putBoolean(SPATIAL_AUDIO, enabled) }
+    }
+
+    fun isSpatialAudioEnabled(): Boolean {
+        return SharedPreferences.getSharedPreferences().getBoolean(SPATIAL_AUDIO, false)
+    }
+
+    fun setSystemEffectsSession(enabled: Boolean) {
+        SharedPreferences.getSharedPreferences().edit { putBoolean(SYSTEM_EFFECTS_SESSION, enabled) }
+    }
+
+    fun isSystemEffectsSessionEnabled(): Boolean {
+        return SharedPreferences.getSharedPreferences().getBoolean(SYSTEM_EFFECTS_SESSION, true)
     }
 }
