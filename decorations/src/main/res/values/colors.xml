@@ -2,4 +2,14 @@
 <resources>
     <color name="knobOutlineAndIndicatorIdle">#7A464646</color>
     <color name="knobHolder">#FFFFFF</color>
+
+    <!-- Aura player: always a dark surface, whatever the app theme -->
+    <color name="aura_background">#101417</color>
+    <color name="aura_scrim_top">#59000000</color>
+    <color name="aura_scrim_center">#80000000</color>
+    <color name="aura_scrim_bottom">#B3000000</color>
+    <color name="aura_line_track">#2EFFFFFF</color>
+    <color name="aura_line_progress">#99FFFFFF</color>
+    <color name="aura_label">#B3FFFFFF</color>
+    <color name="aura_capsule_stroke">#40FFFFFF</color>
 </resources>

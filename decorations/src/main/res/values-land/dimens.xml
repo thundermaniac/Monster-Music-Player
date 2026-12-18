@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Aura player: tighter rows, so all controls fit beside the album art -->
+    <dimen name="aura_small_button">36dp</dimen>
+    <dimen name="aura_bottom_button">38dp</dimen>
+    <dimen name="aura_volume_height">30dp</dimen>
+</resources>

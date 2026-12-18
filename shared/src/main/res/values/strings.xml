@@ -30,6 +30,7 @@
     <string name="genres">Genres</string>
     <string name="info">Info</string>
     <string name="shuffle">Shuffle</string>
+    <string name="repeat">Repeat</string>
     <string name="play">Play</string>
     <string name="x_albums">%1$d Albums</string>
     <string name="x_songs">%1$d Songs</string>
@@ -535,6 +536,8 @@
     <string name="show_lyrics_summary">Show single line lyrics on player screen.</string>
     <string name="carousel">Carousel</string>
     <string name="carousel_ui_desc">Simple player style with carousel type album arts.</string>
+    <string name="aura">Aura</string>
+    <string name="aura_ui_desc">Large album art on a dark, cover-tinted background with a line seekbar, plain controls and a volume slider.</string>
     <string name="bars">Bars</string>
     <string name="wave">Wave</string>
     <string name="blocks">Blocks</string>

@@ -72,6 +72,7 @@ import app.simple.felicity.ui.home.TiledHome
 import app.simple.felicity.ui.launcher.Setup
 import app.simple.felicity.ui.launcher.TrialExpired
 import app.simple.felicity.ui.panels.Selections
+import app.simple.felicity.ui.player.AuraPlayer
 import app.simple.felicity.ui.player.CarouselPlayer
 import app.simple.felicity.ui.player.PlayerFaded
 import app.simple.felicity.ui.player.SimplePlayer
@@ -396,6 +397,7 @@ class MainActivity : BaseActivity(), MiniPlayerCallbacks {
         return when (UserInterfacePreferences.getPlayerInterface()) {
             UserInterfacePreferences.PLAYER_INTERFACE_FADED -> PlayerFaded.newInstance()
             UserInterfacePreferences.PLAYER_INTERFACE_CAROUSEL -> CarouselPlayer.newInstance()
+            UserInterfacePreferences.PLAYER_INTERFACE_AURA -> AuraPlayer.newInstance()
             else -> SimplePlayer.newInstance()
         }
     }

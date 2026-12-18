@@ -451,6 +451,7 @@ abstract class BasePreferenceFragment : MediaFragment() {
                         UserInterfacePreferences.PLAYER_INTERFACE_FADED -> getString(R.string.faded)
                         UserInterfacePreferences.PLAYER_INTERFACE_SIMPLE -> getString(R.string.simple)
                         UserInterfacePreferences.PLAYER_INTERFACE_CAROUSEL -> getString(R.string.carousel)
+                        UserInterfacePreferences.PLAYER_INTERFACE_AURA -> getString(R.string.aura)
                         else -> getString(R.string.simple)
                     }
                 },
@@ -461,7 +462,8 @@ abstract class BasePreferenceFragment : MediaFragment() {
                             menuItems = listOf(
                                     PopupMenuItem(title = R.string.simple, summary = getString(R.string.simple_ui_desc)),
                                     PopupMenuItem(title = R.string.faded, summary = getString(R.string.faded_ui_desc)),
-                                    PopupMenuItem(title = R.string.carousel, summary = getString(R.string.carousel_ui_desc))
+                                    PopupMenuItem(title = R.string.carousel, summary = getString(R.string.carousel_ui_desc)),
+                                    PopupMenuItem(title = R.string.aura, summary = getString(R.string.aura_ui_desc))
                             ),
                             onMenuItemClick = {
                                 when (it) {
@@ -476,6 +478,10 @@ abstract class BasePreferenceFragment : MediaFragment() {
                                     R.string.carousel -> {
                                         UserInterfacePreferences.setPlayerInterface(UserInterfacePreferences.PLAYER_INTERFACE_CAROUSEL)
                                         (view as TextView).text = getString(R.string.carousel)
+                                    }
+                                    R.string.aura -> {
+                                        UserInterfacePreferences.setPlayerInterface(UserInterfacePreferences.PLAYER_INTERFACE_AURA)
+                                        (view as TextView).text = getString(R.string.aura)
                                     }
                                 }
                             },

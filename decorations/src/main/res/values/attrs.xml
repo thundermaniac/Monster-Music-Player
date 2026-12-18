@@ -440,6 +440,13 @@
             0.0 is perfectly flat (default); 1.0 gives the strongest rounded, circular look.
         -->
         <attr name="wsbOptics" format="float" />
+        <!--
+            Draws a plain rounded line with the elapsed and total time underneath instead of
+            the waveform. Tapping and dragging seek across the whole width. Default: false.
+        -->
+        <attr name="wsbLineMode" format="boolean" />
+        <!-- Thickness of the line in line mode. Default: 4dp. -->
+        <attr name="wsbLineThickness" format="dimension" />
     </declare-styleable>
 
     <!--
@@ -537,6 +544,10 @@
     <declare-styleable name="FelicityMediaControls">
         <attr name="showSeekButtons" format="boolean" />
         <attr name="buttonsSizePercent" format="float" />
+        <!-- Bare glyphs: no round backgrounds, larger icons, double-arrow previous/next. -->
+        <attr name="mcPlainButtons" format="boolean" />
+        <!-- Fixed icon color, used instead of the theme's icon color. -->
+        <attr name="mcIconTint" format="color" />
     </declare-styleable>
 
     <!-- Attributes for PipelineArrowView -->

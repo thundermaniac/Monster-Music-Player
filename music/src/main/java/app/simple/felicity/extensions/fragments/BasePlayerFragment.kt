@@ -212,8 +212,14 @@ abstract class BasePlayerFragment : MediaFragment() {
     /** The text view that shows the album name. */
     protected abstract val album: TextView
 
-    /** shuffle button */
-    protected abstract val shuffle: HighlightTextView
+    /** Shuffle chip, or null when the interface draws its own shuffle button. */
+    protected abstract val shuffle: HighlightTextView?
+
+    /** Tint mode of the sleep timer icon while no timer is running. */
+    protected open val idleIconTint: Int = ThemeImageButton.REGULAR
+
+    /** Sleep timer icon while no timer is running. */
+    protected open val idleTimerIcon: Int = R.drawable.ic_timer_off_outlined
 
     /** LRC view that shows synced lyrics lines. */
     protected abstract val lrc: LrcLineView
@@ -670,7 +676,8 @@ abstract class BasePlayerFragment : MediaFragment() {
     private fun openMenu() {
         when (UserInterfacePreferences.getPlayerInterface()) {
             UserInterfacePreferences.PLAYER_INTERFACE_SIMPLE,
-            UserInterfacePreferences.PLAYER_INTERFACE_CAROUSEL -> {
+            UserInterfacePreferences.PLAYER_INTERFACE_CAROUSEL,
+            UserInterfacePreferences.PLAYER_INTERFACE_AURA -> {
                 openSongsMenu(
                         audios = MediaPlaybackManager.getSongs(),
                         position = MediaPlaybackManager.getCurrentSongPosition(),
@@ -926,8 +933,8 @@ abstract class BasePlayerFragment : MediaFragment() {
             sleepTimer.setImageResource(R.drawable.ic_timer)
             sleepTimer.setTintMode(ThemeImageButton.ACCENT)
         } else {
-            sleepTimer.setImageResource(R.drawable.ic_timer_off_outlined)
-            sleepTimer.setTintMode(ThemeImageButton.REGULAR)
+            sleepTimer.setImageResource(idleTimerIcon)
+            sleepTimer.setTintMode(idleIconTint)
         }
     }
 
@@ -968,6 +975,9 @@ abstract class BasePlayerFragment : MediaFragment() {
      * @param audio the track whose waveform should be decoded
      */
     private fun loadWaveformWhenReady(audio: Audio) {
+        // A line seekbar never draws the waveform, so don't decode the whole file for it.
+        if (waveformSeekbar.lineMode) return
+
         handler.removeCallbacks(waveformLoadRunnable)
         waveforLoadAudio = audio
 

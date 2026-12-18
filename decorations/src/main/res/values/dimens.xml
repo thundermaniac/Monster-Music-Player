@@ -64,4 +64,15 @@
     <dimen name="icon_size_50">50dp</dimen>
     <dimen name="margin_1">1dp</dimen>
     <dimen name="chip_spacing_vertical">-5dp</dimen>
+
+    <!-- Aura player -->
+    <dimen name="aura_side_margin">20dp</dimen>
+    <dimen name="aura_art_top_margin">12dp</dimen>
+    <dimen name="aura_art_elevation">14dp</dimen>
+    <dimen name="aura_line_thickness">6dp</dimen>
+    <dimen name="aura_small_button">40dp</dimen>
+    <dimen name="aura_bottom_button">44dp</dimen>
+    <dimen name="aura_volume_height">36dp</dimen>
+    <dimen name="aura_small_button_padding">9dp</dimen>
+    <dimen name="aura_end_button_padding">12dp</dimen>
 </resources>

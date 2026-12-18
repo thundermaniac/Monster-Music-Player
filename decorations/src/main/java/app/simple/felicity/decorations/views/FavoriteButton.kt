@@ -1,6 +1,7 @@
 package app.simple.felicity.decorations.views
 
 import android.content.Context
+import android.graphics.Color
 import android.os.Bundle
 import android.os.Parcelable
 import android.util.AttributeSet
@@ -97,6 +98,9 @@ class FavoriteButton : DynamicRippleImageButton {
     private fun updateTint(animate: Boolean, isFavorite: Boolean) {
         if (isFavorite) {
             setTint(ThemeManager.accent.primaryAccentColor, animate)
+        } else if (tintMode == WHITE) {
+            // Placed on an always-dark surface: keep the idle heart readable on light themes too
+            setTint(Color.WHITE, animate)
         } else {
             setTint(ThemeManager.theme.iconTheme.regularIconColor, animate)
         }

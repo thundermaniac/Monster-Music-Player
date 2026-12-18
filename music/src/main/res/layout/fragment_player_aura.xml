@@ -1,0 +1,90 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Aura player, portrait: large album art on top, all controls below it.
+    The screen is always dark: the blurred cover under a black scrim, with white content.
+-->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/aura_background"
+    android:clipChildren="false"
+    android:clipToPadding="false">
+
+    <ImageView
+        android:id="@+id/backdrop_back"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:focusable="false"
+        android:importantForAccessibility="no"
+        android:scaleType="centerCrop" />
+
+    <ImageView
+        android:id="@+id/backdrop_front"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:focusable="false"
+        android:importantForAccessibility="no"
+        android:scaleType="centerCrop" />
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@drawable/aura_scrim"
+        android:importantForAccessibility="no" />
+
+    <app.simple.felicity.decorations.padding.NonThemePaddingAwareLinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:clipChildren="false"
+        android:clipToPadding="false"
+        android:orientation="vertical"
+        app:navigationPaddingRequired="true"
+        app:statusPaddingRequired="true">
+
+        <app.simple.felicity.decorations.views.ArtFirstLayout
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:clipChildren="false"
+            android:clipToPadding="false">
+
+            <app.simple.felicity.decorations.square.SquareFrameLayout
+                android:id="@+id/art_card"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginHorizontal="@dimen/aura_side_margin"
+                android:layout_marginTop="@dimen/aura_art_top_margin">
+
+                <app.simple.felicity.decorations.pager.FelicityPager
+                    android:id="@+id/pager"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent" />
+
+                <app.simple.felicity.decorations.views.FelicityVisualizer
+                    android:id="@+id/visualizer"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:alpha="0.55"
+                    app:vizMaxRenderHeight="0.30" />
+
+                <app.simple.felicity.decorations.lrc.view.LrcLineView
+                    android:id="@+id/lrc"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_gravity="bottom"
+                    android:layout_margin="@dimen/padding_10"
+                    android:padding="@dimen/padding_5" />
+
+            </app.simple.felicity.decorations.square.SquareFrameLayout>
+
+            <include
+                android:id="@+id/controls"
+                layout="@layout/layout_aura_controls"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent" />
+
+        </app.simple.felicity.decorations.views.ArtFirstLayout>
+
+    </app.simple.felicity.decorations.padding.NonThemePaddingAwareLinearLayout>
+
+</FrameLayout>

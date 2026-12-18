@@ -8,6 +8,7 @@ import android.content.SharedPreferences
 import android.graphics.Camera
 import android.graphics.Canvas
 import android.graphics.Color
+import androidx.core.graphics.ColorUtils
 import android.graphics.LinearGradient
 import android.graphics.Matrix
 import android.graphics.Paint
@@ -288,6 +289,34 @@ class WaveformSeekbar @JvmOverloads constructor(
     }
 
     private var playedColor: Int = Color.WHITE
+
+    /**
+     * When true the view draws a plain rounded line with the time labels underneath instead
+     * of the waveform, and seeks proportionally across its width.
+     * Can also be set via the [R.styleable.WaveformSeekbar_wsbLineMode] XML attribute.
+     */
+    var lineMode: Boolean = false
+        set(value) {
+            if (field == value) return
+            field = value
+            invalidate()
+        }
+
+    /** Thickness of the line in [lineMode], in pixels. */
+    var lineThicknessPx: Float = 0f
+        set(value) {
+            field = value
+            invalidate()
+        }
+
+    // Line-mode colors; 0 means "use the theme-driven played/unplayed/label color".
+    private var lineProgressColor: Int = 0
+    private var lineTrackColor: Int = 0
+    private var lineLabelColor: Int = 0
+    private val lineRect = RectF()
+    private val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val lineLabelTypeface by lazy { if (isInEditMode) Typeface.DEFAULT else TypeFace.getRegularTypeFace(context) }
+
     private var unplayedColor: Int = Color.GRAY
     private var labelTextColor: Int = Color.GRAY
 
@@ -550,6 +579,8 @@ class WaveformSeekbar @JvmOverloads constructor(
                 reflectionBottomGapPx = ta.getDimension(R.styleable.WaveformSeekbar_wsbReflectionBottomGap, reflectionBottomGapPx)
                 reflectionAlpha = ta.getFloat(R.styleable.WaveformSeekbar_wsbReflectionAlpha, DEFAULT_REFLECTION_ALPHA)
                 optics = ta.getFloat(R.styleable.WaveformSeekbar_wsbOptics, DEFAULT_OPTICS)
+                lineMode = ta.getBoolean(R.styleable.WaveformSeekbar_wsbLineMode, false)
+                lineThicknessPx = ta.getDimension(R.styleable.WaveformSeekbar_wsbLineThickness, lineThicknessPx)
             } finally {
                 ta.recycle()
             }
@@ -862,6 +893,10 @@ class WaveformSeekbar @JvmOverloads constructor(
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
+        if (lineMode) {
+            drawLine(canvas)
+            return
+        }
         if (amplitudes.isEmpty() || drawnAmplitudes.isEmpty() || durationMs <= 0L) return
 
         val w = width.toFloat()
@@ -1250,6 +1285,78 @@ class WaveformSeekbar @JvmOverloads constructor(
      * the [HighlightTextView][app.simple.felicity.decorations.highlight.HighlightTextView] color
      * model is drawn behind each label first.
      */
+    /**
+     * Sets fixed colors for [lineMode]: the elapsed part, the rest of the track and the time
+     * labels. Pass 0 for any of them to go back to the theme-driven color.
+     */
+    fun setLineColors(progress: Int, track: Int, label: Int) {
+        lineProgressColor = progress
+        lineTrackColor = track
+        lineLabelColor = label
+        invalidate()
+    }
+
+    /**
+     * [lineMode] drawing: a rounded track near the top of the view, the elapsed part over it,
+     * a small knob while dragging, and the left/right time labels underneath.
+     */
+    private fun drawLine(canvas: Canvas) {
+        val left = paddingLeft.toFloat()
+        val w = width.toFloat() - paddingLeft - paddingRight
+        if (w <= 0f || height <= 0) return
+        val density = resources.displayMetrics.density
+        val thickness = if (lineThicknessPx > 0f) lineThicknessPx else LINE_DEFAULT_THICKNESS_DP * density
+        val radius = thickness / 2f
+        val cy = paddingTop + LINE_TOP_INSET_DP * density + radius
+
+        val shown = if (isDragging) dragCurrentProgressMs else animatedProgressMs
+        val fraction = if (durationMs > 0L) {
+            (shown.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+        } else 0f
+
+        linePaint.color = if (lineTrackColor != 0) lineTrackColor else ColorUtils.setAlphaComponent(unplayedColor, 90)
+        lineRect.set(left, cy - radius, left + w, cy + radius)
+        canvas.drawRoundRect(lineRect, radius, radius, linePaint)
+
+        val progressRight = left + max(thickness, w * fraction)
+        linePaint.color = if (lineProgressColor != 0) lineProgressColor else playedColor
+        lineRect.set(left, cy - radius, progressRight, cy + radius)
+        canvas.drawRoundRect(lineRect, radius, radius, linePaint)
+        if (isDragging) {
+            canvas.drawCircle(progressRight - radius, cy, thickness * 1.6f, linePaint)
+        }
+
+        // Bookmarks sit as small dots just above the line
+        if (bookmarks.isNotEmpty() && durationMs > 0L) {
+            linePaint.color = ThemeManager.accent.primaryAccentColor
+            val dotY = cy - radius - LINE_BOOKMARK_GAP_DP * density
+            for (mark in bookmarks) {
+                val x = left + w * (mark.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+                canvas.drawCircle(x, dotY, LINE_BOOKMARK_RADIUS_DP * density, linePaint)
+            }
+        }
+
+        val leftLabel = leftLabelProvider?.getLabel(shown, 0L, durationMs)
+        val rightLabel = rightLabelProvider?.getLabel(shown, 0L, durationMs)
+        if (leftLabel.isNullOrEmpty() && rightLabel.isNullOrEmpty()) return
+        val oldAlign = labelPaint.textAlign
+        val oldTypeface = labelPaint.typeface
+        labelPaint.typeface = lineLabelTypeface
+        labelPaint.textSize = labelTextSizePx
+        labelPaint.color = if (lineLabelColor != 0) lineLabelColor else labelTextColor
+        val baseline = cy + radius + LINE_LABEL_GAP_DP * density + labelTextSizePx
+        if (!leftLabel.isNullOrEmpty()) {
+            labelPaint.textAlign = Paint.Align.LEFT
+            canvas.drawText(leftLabel, left, baseline, labelPaint)
+        }
+        if (!rightLabel.isNullOrEmpty()) {
+            labelPaint.textAlign = Paint.Align.RIGHT
+            canvas.drawText(rightLabel, left + w, baseline, labelPaint)
+        }
+        labelPaint.textAlign = oldAlign
+        labelPaint.typeface = oldTypeface
+    }
+
     private fun drawLabels(canvas: Canvas, currentProgressMs: Long, w: Float, h: Float) {
         val leftLabel = leftLabelProvider?.getLabel(currentProgressMs, 0L, durationMs)
         val rightLabel = rightLabelProvider?.getLabel(currentProgressMs, 0L, durationMs)
@@ -1441,6 +1548,11 @@ class WaveformSeekbar @JvmOverloads constructor(
                     val isTap = deltaX < TAP_SLOP_PX && deltaY < TAP_SLOP_PX
                             && event.actionMasked == MotionEvent.ACTION_UP
 
+                    // A line has no bars to pick, so a plain tap jumps straight to that spot.
+                    if (isTap && lineMode) {
+                        dragCurrentProgressMs = xToMs(event.x)
+                    }
+
                     if (isTap && barTapListener != null) {
                         // Convert the tap's horizontal position to a playback timestamp using the
                         // same geometry onDraw uses for the current layout mode.
@@ -1499,7 +1611,7 @@ class WaveformSeekbar @JvmOverloads constructor(
     }
 
     /** True once [layoutMode] is [LAYOUT_MODE_FULL] and the zoom transition has fully settled. */
-    private fun isFullyInFullLayout(): Boolean = layoutMode == LAYOUT_MODE_FULL && zoomProgress >= 1f
+    private fun isFullyInFullLayout(): Boolean = lineMode || (layoutMode == LAYOUT_MODE_FULL && zoomProgress >= 1f)
 
     /**
      * Converts an on-screen horizontal touch position into a playback timestamp in milliseconds,
@@ -1887,7 +1999,7 @@ class WaveformSeekbar @JvmOverloads constructor(
         // call simply resizes the bars to the new track's data, so the transition reads as
         // a plain bar resize instead of a left-side wipe. Only the playback position and
         // duration are reset here.
-        if (layoutMode == LAYOUT_MODE_FULL) {
+        if (layoutMode == LAYOUT_MODE_FULL || lineMode) {
             leftFadeProgress = -1f
             progressMs = 0L
             animatedProgressMs = 0L
@@ -2334,6 +2446,13 @@ class WaveformSeekbar @JvmOverloads constructor(
 
         /** Default [optics] strength: 0.0, so the waveform starts perfectly flat. */
         const val DEFAULT_OPTICS = 0f
+
+        /** Line-mode geometry, in dp. */
+        private const val LINE_DEFAULT_THICKNESS_DP = 4f
+        private const val LINE_TOP_INSET_DP = 10f
+        private const val LINE_LABEL_GAP_DP = 8f
+        private const val LINE_BOOKMARK_GAP_DP = 4f
+        private const val LINE_BOOKMARK_RADIUS_DP = 2f
 
         /**
          * Half-angle of the fish-eye lens (in radians) applied when [optics] is 1.0.

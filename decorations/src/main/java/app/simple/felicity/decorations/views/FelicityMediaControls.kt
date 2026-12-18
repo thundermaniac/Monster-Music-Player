@@ -104,6 +104,26 @@ class FelicityMediaControls @JvmOverloads constructor(
             invalidate()
         }
 
+    /**
+     * Draws bare glyphs: no round background behind the buttons, larger icons, wider gaps and
+     * double-arrow previous/next icons. Only the three core buttons are ever shown in this
+     * style, whatever [showSeekButtons] says; holding previous/next rewinds/forwards instead.
+     * Can also be set via the [R.styleable.FelicityMediaControls_mcPlainButtons] XML attribute.
+     */
+    var plainButtons: Boolean = false
+        set(value) {
+            if (field == value) return
+            field = value
+            if (width > 0 && height > 0) {
+                computeLayout(width, height)
+            }
+            requestLayout()
+            invalidate()
+        }
+
+    /** Fixed icon color; 0 follows the theme's icon color. */
+    private var fixedIconColor = 0
+
     // Button slot indices — keep these stable so array lookups are simple
     companion object {
         const val BTN_REWIND = 0
@@ -120,6 +140,11 @@ class FelicityMediaControls @JvmOverloads constructor(
 
         // Minimum gap between adjacent pills in dp
         const val GAP_DP = 3f
+
+        // Plain style: gap between the glyphs when only the three core buttons are shown,
+        // and the padding around the side glyphs as a fraction of their half-size
+        const val PLAIN_GAP_DP = 20f
+        const val PLAIN_SIDE_ICON_INSET = 0.18f
 
         // How often the seek step fires while the button is held down (in milliseconds)
         const val SEEK_INTERVAL_MS = 500L
@@ -220,6 +245,8 @@ class FelicityMediaControls @JvmOverloads constructor(
             context.withStyledAttributes(attrs, R.styleable.FelicityMediaControls, defStyleAttr, 0) {
                 showSeekButtons = getBoolean(R.styleable.FelicityMediaControls_showSeekButtons, true)
                 buttonsSizePercent = getFloat(R.styleable.FelicityMediaControls_buttonsSizePercent, 1.0f).coerceIn(0f, 1f)
+                fixedIconColor = getColor(R.styleable.FelicityMediaControls_mcIconTint, 0)
+                plainButtons = getBoolean(R.styleable.FelicityMediaControls_mcPlainButtons, false)
             }
         }
 
@@ -239,7 +266,7 @@ class FelicityMediaControls @JvmOverloads constructor(
     /** Reads the current theme and accent colors into local fields. */
     private fun pullTheme() {
         highlightColor = ThemeManager.theme.viewGroupTheme.highlightColor.toHalfAlpha()
-        iconColor = ThemeManager.theme.iconTheme.regularIconColor
+        iconColor = if (fixedIconColor != 0) fixedIconColor else ThemeManager.theme.iconTheme.regularIconColor
         accentColor = ThemeManager.accent.primaryAccentColor
     }
 
@@ -304,12 +331,14 @@ class FelicityMediaControls @JvmOverloads constructor(
     private fun suggested5ButtonWidth(): Int {
         val ref = resources.getDimensionPixelSize(R.dimen.play_button_size) * buttonsSizePercent
         val density = resources.displayMetrics.density
-        return if (showSeekButtons) {
+        return if (showSeekButtons && !plainButtons) {
             (ref * (PLAY_RATIO + 2 * PREV_NEXT_RATIO + 2 * FWD_REW_RATIO) + 4 * GAP_DP * density).toInt()
         } else {
-            (ref * (PLAY_RATIO + 2 * PREV_NEXT_RATIO) + 2 * GAP_DP * density).toInt()
+            (ref * (PLAY_RATIO + 2 * PREV_NEXT_RATIO) + 2 * threeButtonGapDp() * density).toInt()
         }
     }
+
+    private fun threeButtonGapDp() = if (plainButtons) PLAIN_GAP_DP else GAP_DP
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
@@ -337,7 +366,7 @@ class FelicityMediaControls @JvmOverloads constructor(
         // nothing gets clipped or squished together.
         val ref = resources.getDimensionPixelSize(R.dimen.play_button_size) * buttonsSizePercent
         val minWidthFor5 = ref * (FWD_REW_RATIO + PREV_NEXT_RATIO + PLAY_RATIO + PREV_NEXT_RATIO + FWD_REW_RATIO) + 4 * gapPx
-        effectiveShowSeekButtons = showSeekButtons && (contentW >= minWidthFor5)
+        effectiveShowSeekButtons = showSeekButtons && !plainButtons && (contentW >= minWidthFor5)
 
         if (effectiveShowSeekButtons) {
             // 5 slots — total weight = 0.6 + 0.7 + 1.0 + 0.7 + 0.6 = 3.6
@@ -354,6 +383,7 @@ class FelicityMediaControls @JvmOverloads constructor(
             // 3 slots — total weight = 0.7 + 1.0 + 0.7 = 2.4
             // Seek buttons are either hidden by the caller or auto-hidden because there isn't
             // enough room, so they contribute zero width here.
+            gapPx = threeButtonGapDp() * resources.displayMetrics.density
             val totalWeight = PREV_NEXT_RATIO + PLAY_RATIO + PREV_NEXT_RATIO
             val totalGaps = 2 * gapPx
             val base = minOf(contentH, (contentW - totalGaps) / totalWeight) * buttonsSizePercent
@@ -426,8 +456,10 @@ class FelicityMediaControls @JvmOverloads constructor(
         drawRect.set(cx - hs, cy - hs, cx + hs, cy + hs)
 
         // Background highlight
-        bgPaint.color = highlightColor
-        canvas.drawRoundRect(drawRect, hs, hs, bgPaint)
+        if (!plainButtons) {
+            bgPaint.color = highlightColor
+            canvas.drawRoundRect(drawRect, hs, hs, bgPaint)
+        }
 
         // Ripple — set bounds each frame since the pill size changes with scale
         val ripple = ripples[btn]
@@ -438,7 +470,12 @@ class FelicityMediaControls @JvmOverloads constructor(
         }
 
         // Icon — leave 22% padding on each side so it breathes inside the pill
-        val margin = hs * 0.22f
+        // (bare glyphs have no pill to breathe in, so they fill more of their slot)
+        val margin = when {
+            !plainButtons -> hs * 0.22f
+            btn == BTN_PLAY -> 0f
+            else -> hs * PLAIN_SIDE_ICON_INSET
+        }
         val il = (cx - hs + margin).toInt()
         val it = (cy - hs + margin).toInt()
         val ir = (cx + hs - margin).toInt()
@@ -455,8 +492,8 @@ class FelicityMediaControls @JvmOverloads constructor(
             icPause.draw(canvas)
         } else {
             val icon = when (btn) {
-                BTN_PREVIOUS -> icPrevious
-                BTN_NEXT -> icNext
+                BTN_PREVIOUS -> if (plainButtons) icRewind else icPrevious
+                BTN_NEXT -> if (plainButtons) icForward else icNext
                 BTN_REWIND -> icRewind
                 BTN_FORWARD -> icForward
                 else -> return
@@ -563,9 +600,12 @@ class FelicityMediaControls @JvmOverloads constructor(
                 r.setHotspot(event.x, event.y)
                 r.state = intArrayOf(android.R.attr.state_pressed)
 
-                // Queue the hold-pulse for seek buttons
-                if (btn == BTN_FORWARD || btn == BTN_REWIND) {
-                    scheduleHoldPulse(btn)
+                // Queue the hold-pulse for seek buttons. The plain style has none, so there
+                // previous/next double as seek buttons while held.
+                when {
+                    btn == BTN_FORWARD || btn == BTN_REWIND -> scheduleHoldPulse(btn)
+                    plainButtons && btn == BTN_NEXT -> scheduleHoldPulse(BTN_FORWARD)
+                    plainButtons && btn == BTN_PREVIOUS -> scheduleHoldPulse(BTN_REWIND)
                 }
                 return true
             }
